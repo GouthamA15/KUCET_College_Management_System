@@ -1,33 +1,34 @@
-'use client';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { jwtVerify } from 'jose';
 
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+// Helper function to verify JWT using jose (Edge compatible)
+async function verifyJwt(token, secret) {
+  try {
+    const secretKey = new TextEncoder().encode(secret);
+    const { payload } = await jwtVerify(token, secretKey, {
+      algorithms: ['HS256'],
+    });
+    return payload;
+  } catch (error) {
+    console.error('JWT Verification failed:', error);
+    return null;
+  }
+}
 
-export default function AdminLayout({ children }) {
-  const router = useRouter();
+export default async function AdminLayout({ children }) {
+  const cookieStore = await cookies();
+  const adminAuthCookie = cookieStore.get('admin_auth');
+  const token = adminAuthCookie ? adminAuthCookie.value : null;
 
-  useEffect(() => {
-    // Check for admin_logged_in cookie (not httpOnly)
-    const cookies = document.cookie.split(';');
-    const adminLoggedIn = cookies.find(cookie => cookie.trim().startsWith('admin_logged_in='));
+  if (!token) {
+    redirect('/');
+  }
 
-    if (!adminLoggedIn || adminLoggedIn.split('=')[1] !== 'true') {
-      // No valid session, redirect to home
-      router.replace('/');
-      return;
-    }
-
-    // Prevent browser back button from showing cached pages
-    const handleBeforeUnload = () => {
-      // Clear any cached state
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [router]);
+  const decoded = await verifyJwt(token, process.env.JWT_SECRET);
+  if (!decoded || decoded.role !== 'admin') {
+    redirect('/');
+  }
 
   return <>{children}</>;
 }
