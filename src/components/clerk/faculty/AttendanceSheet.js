@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { getNowSync } from '@/lib/clock';
 
@@ -59,7 +59,7 @@ export default function AttendanceSheet({ assignment, onBack }) {
     .map(d => d.session)
     .sort((a, b) => a - b);
 
-  const fetchStudents = async () => {
+  const fetchStudents = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch(`/api/clerk/faculty/students?assignment_id=${assignment.id}&session=${selectedSession}`);
@@ -83,7 +83,7 @@ export default function AttendanceSheet({ assignment, onBack }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [assignment.id, selectedSession]);
 
   const fetchStudentHistory = async (student) => {
     setHistoryStudent(student);
@@ -101,7 +101,7 @@ export default function AttendanceSheet({ assignment, onBack }) {
     }
   };
 
-  const fetchGridData = async () => {
+  const fetchGridData = useCallback(async () => {
     setLoadingGrid(true);
     try {
       const res = await fetch(`/api/clerk/faculty/attendance/full-history?assignment_id=${assignment.id}`);
@@ -120,7 +120,7 @@ export default function AttendanceSheet({ assignment, onBack }) {
     } finally {
       setLoadingGrid(false);
     }
-  };
+  }, [assignment.id]);
 
   const handleAddColumn = () => {
     if (!assignment.is_active) return;
@@ -286,13 +286,13 @@ export default function AttendanceSheet({ assignment, onBack }) {
 
   useEffect(() => {
     fetchGridData();
-  }, [assignment.id]);
+  }, [assignment.id, fetchGridData]);
 
   useEffect(() => {
     if (viewMode === 'daily') {
       fetchStudents();
     }
-  }, [assignment.id, selectedSession, selectedDate, viewMode]);
+  }, [assignment.id, selectedSession, selectedDate, viewMode, fetchStudents]);
 
   const toggleStatus = (studentId) => {
     setStudents(students.map(s => 
