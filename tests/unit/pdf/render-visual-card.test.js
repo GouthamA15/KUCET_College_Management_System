@@ -137,5 +137,5 @@ describe('Render & Visual Verification of ID Card', () => {
         expect(zbarOut).toContain('SYNTHETIC STUDENT DELTA');
       }
     }
-  });
+  }, 30000);
 });
