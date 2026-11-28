@@ -16,12 +16,13 @@ const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000; // +05:30
 
 /**
  * Checks if the Time Machine feature is permitted in the current environment.
- * Allowed in:
- * - Non-production environments (development, test)
- * - Explicit test working environment (NEXT_PUBLIC_WORKING_ENV === 'testing')
- * - Explicit environment toggle (ENABLE_TIME_MACHINE === 'true' or NEXT_PUBLIC_ENABLE_TIME_MACHINE === 'true')
+ * In production, Time Machine is STRICTLY locked down unless the explicit testing environment
+ * flag (NEXT_PUBLIC_WORKING_ENV === 'testing') is set.
  */
 export function isTimeMachineEnabled() {
+  if (process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_WORKING_ENV !== 'testing') {
+    return false;
+  }
   if (process.env.ENABLE_TIME_MACHINE === 'true') return true;
   if (process.env.NEXT_PUBLIC_ENABLE_TIME_MACHINE === 'true') return true;
   if (process.env.NEXT_PUBLIC_WORKING_ENV === 'testing') return true;

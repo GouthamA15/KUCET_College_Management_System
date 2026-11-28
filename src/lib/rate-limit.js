@@ -4,10 +4,9 @@ import { db } from '@/db';
 import { rateLimits } from '@/db/schema';
 import { eq, sql, lt } from 'drizzle-orm';
 import logger from '@/lib/logger';
+import crypto from 'crypto';
 
 // ── Singleton Redis + Ratelimit instances (initialized once at module load) ──────────────
-// Creating a new Redis() on every call opens a new TCP connection pool, exhausting the
-// connection limit under load. The singleton is safe because Upstash Redis is stateless HTTP.
 let _redisClient = null;
 
 function _getRedisClient() {
@@ -32,14 +31,64 @@ function _getRatelimit(limit, windowSeconds) {
   });
 }
 
+// ── Process-level Bounded In-Memory Fallback Cache (LRU approximation with bounded size) ──
+const MEMORY_CACHE_MAX_ENTRIES = 5000;
+const _memoryCache = new Map();
+
 /**
- * Robust Rate Limiter with Redis (Primary) and MySQL (Fallback)
+ * Clean up expired entries in memory cache and enforce max size limit
+ */
+function _pruneMemoryCache(now) {
+  for (const [k, v] of _memoryCache.entries()) {
+    if (v.expireAt <= now) {
+      _memoryCache.delete(k);
+    }
+  }
+  if (_memoryCache.size >= MEMORY_CACHE_MAX_ENTRIES) {
+    // Evict oldest entries if capacity reached
+    const keysToDelete = Array.from(_memoryCache.keys()).slice(0, Math.floor(MEMORY_CACHE_MAX_ENTRIES * 0.2));
+    for (const k of keysToDelete) {
+      _memoryCache.delete(k);
+    }
+  }
+}
+
+/**
+ * Check rate limit using process memory cache
+ */
+function _checkMemoryRateLimit(key, limit, windowSeconds) {
+  const now = Date.now();
+  _pruneMemoryCache(now);
+
+  const entry = _memoryCache.get(key);
+  if (!entry || entry.expireAt <= now) {
+    _memoryCache.set(key, {
+      count: 1,
+      expireAt: now + windowSeconds * 1000,
+    });
+    return { success: true, remaining: limit - 1 };
+  }
+
+  if (entry.count >= limit) {
+    return { success: false, remaining: 0 };
+  }
+
+  entry.count += 1;
+  return { success: true, remaining: limit - entry.count };
+}
+
+/**
+ * Robust Rate Limiter with 3-tier fallback: Redis (Primary) -> MySQL (Secondary) -> In-Memory (Tertiary)
  * @param {string} key - Unique key for the limit
  * @param {number} limit - Max allowed points
  * @param {number} windowSeconds - Time window in seconds
+ * @param {object} [options] - Configuration options
+ * @param {boolean} [options.failClosed=false] - If true, denies request on complete failure instead of failing open
  * @returns {Promise<{success: boolean, remaining: number}>}
  */
-export async function checkRateLimit(key, limit, windowSeconds) {
+export async function checkRateLimit(key, limit, windowSeconds, options = {}) {
+  const failClosed = Boolean(options.failClosed);
+
   // 1. Try Upstash Redis first (Distributed & High Performance)
   const rl = _getRatelimit(limit, windowSeconds);
   if (rl) {
@@ -47,62 +96,70 @@ export async function checkRateLimit(key, limit, windowSeconds) {
       const { success, remaining } = await rl.limit(key);
       return { success, remaining };
     } catch (redisError) {
-      logger.error(redisError, '[RATE_LIMIT_REDIS_FAILURE] Falling back to MySQL');
+      logger.error({ err: redisError?.message }, '[RATE_LIMIT_REDIS_FAILURE] Falling back to MySQL');
     }
   }
 
-  // 2. Fallback to MySQL (Drizzle) - Useful for local dev or if Redis fails
+  // 2. Fallback to MySQL (Drizzle) - Persistent fallback across instances
   try {
     const now = new Date();
     
     // Occasional cleanup (10% chance)
-    if (Math.random() < 0.1) {
+    if (Math.random() < 0.1 && db?.delete) {
       db.delete(rateLimits)
         .where(lt(rateLimits.expire_at, now))
         .execute()
-        .catch(e => logger.error(e, '[RATE_LIMIT_CLEANUP_ERROR]'));
+        .catch(e => logger.error({ err: e?.message }, '[RATE_LIMIT_CLEANUP_ERROR]'));
     }
 
-    const existing = await db.query.rateLimits.findFirst({
-      where: eq(rateLimits.key_name, key)
-    });
-
-    if (!existing) {
-      const expireAt = new Date(now.getTime() + windowSeconds * 1000);
-      await db.insert(rateLimits).values({
-        key_name: key,
-        points: 1,
-        expire_at: expireAt
+    if (db?.query?.rateLimits) {
+      const existing = await db.query.rateLimits.findFirst({
+        where: eq(rateLimits.key_name, key)
       });
-      return { success: true, remaining: limit - 1 };
-    }
 
-    if (new Date(existing.expire_at) < now) {
-      const newExpireAt = new Date(now.getTime() + windowSeconds * 1000);
+      if (!existing) {
+        const expireAt = new Date(now.getTime() + windowSeconds * 1000);
+        await db.insert(rateLimits).values({
+          key_name: key,
+          points: 1,
+          expire_at: expireAt
+        });
+        return { success: true, remaining: limit - 1 };
+      }
+
+      if (new Date(existing.expire_at) < now) {
+        const newExpireAt = new Date(now.getTime() + windowSeconds * 1000);
+        await db.update(rateLimits)
+          .set({ points: 1, expire_at: newExpireAt })
+          .where(eq(rateLimits.key_name, key));
+        return { success: true, remaining: limit - 1 };
+      }
+
+      if (existing.points >= limit) {
+        return { success: false, remaining: 0 };
+      }
+
       await db.update(rateLimits)
-        .set({ points: 1, expire_at: newExpireAt })
+        .set({ points: sql`${rateLimits.points} + 1` })
         .where(eq(rateLimits.key_name, key));
-      return { success: true, remaining: limit - 1 };
-    }
 
-    if (existing.points >= limit) {
+      return { success: true, remaining: limit - (existing.points + 1) };
+    }
+  } catch (dbError) {
+    logger.error({ err: dbError?.message }, '[RATE_LIMIT_DB_ERROR] Falling back to bounded in-memory rate limiting');
+  }
+
+  // 3. Fallback to Bounded In-Memory Cache (When Redis AND MySQL are unavailable)
+  try {
+    return _checkMemoryRateLimit(key, limit, windowSeconds);
+  } catch (memError) {
+    logger.error({ err: memError?.message }, '[RATE_LIMIT_MEMORY_ERROR]');
+    if (failClosed) {
       return { success: false, remaining: 0 };
     }
-
-    await db.update(rateLimits)
-      .set({ points: sql`${rateLimits.points} + 1` })
-      .where(eq(rateLimits.key_name, key));
-
-    return { success: true, remaining: limit - (existing.points + 1) };
-
-  } catch (dbError) {
-    logger.error(dbError, '[RATE_LIMIT_DB_ERROR]');
-    return { success: true, remaining: 1 }; // Fail open
+    return { success: true, remaining: 1 }; // Fail open if failClosed is not enabled
   }
 }
-
-
-import crypto from 'crypto';
 
 /**
  * Generates a Tiered Rate Limit Key combining IP and User-Agent.
@@ -124,3 +181,10 @@ export function getTieredKey(req, prefix) {
   
   return `${prefix}:${deviceHash}`;
 }
+
+// Export for unit test verification
+export const _testInternals = {
+  getMemoryCacheSize: () => _memoryCache.size,
+  clearMemoryCache: () => _memoryCache.clear(),
+  checkMemoryRateLimit: _checkMemoryRateLimit,
+};

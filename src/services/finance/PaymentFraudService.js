@@ -30,7 +30,8 @@ export const FRAUD_FLAGS = {
   IDENTIFIER_TYPE_MISMATCH: 'IDENTIFIER_TYPE_MISMATCH',
   AMOUNT_MISMATCH: 'AMOUNT_MISMATCH',
   OCR_DISCREPANCY: 'OCR_DISCREPANCY',
-  UNVERIFIED_EVIDENCE: 'UNVERIFIED_EVIDENCE'
+  UNVERIFIED_EVIDENCE: 'UNVERIFIED_EVIDENCE',
+  DATABASE_CHECK_FAILED: 'DATABASE_CHECK_FAILED',
 };
 
 export class PaymentFraudService {
@@ -377,7 +378,10 @@ export class PaymentFraudService {
           }
         }
       } catch (dbErr) {
-        logger.warn({ dbErr }, 'Error querying UTR conflicts in DB');
+        logger.error({ dbErr: dbErr?.message }, 'Error querying UTR conflicts in DB; failing secure');
+        flags.push(FRAUD_FLAGS.DATABASE_CHECK_FAILED);
+        explanations.push('Database integrity check for duplicate UTR could not be completed; manual verification required.');
+        riskScore += 100;
       }
     }
 
@@ -399,7 +403,10 @@ export class PaymentFraudService {
           riskScore += 50;
         }
       } catch (dbErr) {
-        logger.warn({ dbErr }, 'Error querying hash conflicts in DB');
+        logger.error({ dbErr: dbErr?.message }, 'Error querying hash conflicts in DB; failing secure');
+        flags.push(FRAUD_FLAGS.DATABASE_CHECK_FAILED);
+        explanations.push('Database integrity check for image hash conflict could not be completed; manual verification required.');
+        riskScore += 100;
       }
     }
 

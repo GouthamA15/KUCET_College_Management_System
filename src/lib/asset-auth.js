@@ -16,16 +16,55 @@ import { eq, or, inArray, and } from 'drizzle-orm';
 import { STATIC_ASSETS } from '@/lib/assets';
 import logger from '@/lib/logger';
 
+// Sensitive asset path prefixes and their required authorization categories
+export const ASSET_CATEGORIES = {
+  STUDENT_PFP: 'students/pfp',
+  STUDENT_SIG: 'students/signatures',
+  STUDENT_DOCS: 'students/',
+  STAFF_PFP: 'staff/pfp',
+  STAFF_SIG: 'staff/signatures',
+  STAFF_DOCS: 'staff/',
+  ADMISSION_DRAFTS: 'admission_drafts/',
+  CERTIFICATE_PAYMENTS: 'certificates/payments',
+  REQUEST_PAYMENTS: 'requests/payment_screenshots',
+  REQUEST_PROOFS: 'requests/proofs',
+  REQUEST_PFP: 'requests/pfp',
+  REQUEST_SIG: 'requests/signatures',
+  INTERNSHIPS: 'internships/',
+  BUG_REPORTS: 'bug_reports/',
+  BACKUPS: 'backups/',
+  INSTITUTION: 'institution/',
+  PRINCIPAL: 'principal/',
+};
+
 /**
  * Normalizes an asset path into a clean relative storage key.
  * Removes leading slashes, domain, '/api/assets/view/', '/uploads/', and 'kucet/' namespace prefixes.
+ * Protects against URL-encoded path traversal attacks (%2e%2e, %2f, %5c).
  */
 export function normalizeAssetPath(assetPath) {
   if (!assetPath || typeof assetPath !== 'string') return '';
   let clean = assetPath.trim();
 
-  // Strip query strings
-  clean = clean.split('?')[0];
+  // Strip query strings and hash fragments
+  clean = clean.split('?')[0].split('#')[0];
+
+  // Decode URI components iteratively to defeat double/nested encoding (%252e%252e)
+  try {
+    let decoded = decodeURIComponent(clean);
+    while (decoded !== clean) {
+      clean = decoded;
+      decoded = decodeURIComponent(clean);
+    }
+  } catch {
+    // If malformed URI, reject by returning empty string
+    return '';
+  }
+
+  // Prevent null bytes
+  if (clean.includes('\0')) {
+    return '';
+  }
 
   if (clean.includes('/api/assets/view/')) {
     clean = clean.split('/api/assets/view/')[1];
@@ -34,10 +73,15 @@ export function normalizeAssetPath(assetPath) {
     clean = clean.split('/uploads/')[1];
   }
   clean = clean.replace(/^https?:\/\/[^/]+/, '');
+  clean = clean.replace(/\\/g, '/');
   clean = clean.replace(/^\/+/, '');
   clean = clean.replace(/^v\d+\//, '');
   clean = clean.replace(/^kucet\//, '');
   clean = clean.replace(/^\/+/, '');
+
+  // Collapse multiple consecutive slashes
+  clean = clean.replace(/\/+/g, '/');
+
   return clean;
 }
 
@@ -163,17 +207,94 @@ export async function canUserAccessAsset(user, rawPath) {
     return false;
   }
 
-  // 3. STAFF / FACULTY / HOD ACCESS CONTROL
+  // 3. STAFF / FACULTY / HOD ROLE-BASED ACCESS CONTROL (Least Privilege)
   if (['scholarship', 'admission', 'faculty', 'staff'].includes(userRole) || user.is_hod || user.staffId) {
-    // Internship documents are strictly private: only the Internship Coordinator or Principal can view them
+    const staffId = user.id || user.staffId;
+
+    // a) Backups: strictly admin only (already checked above, but reinforced)
+    if (cleanPath.startsWith('backups/') || cleanPath.includes('backups/')) {
+      return false;
+    }
+
+    // b) Internship documents: strictly Internship Coordinator, Principal, or Admin only
     if (cleanPath.startsWith('internships/') || cleanPath.includes('internships/')) {
-      if (user.is_internship_coordinator || user.is_principal) {
+      return Boolean(user.is_internship_coordinator || user.is_principal);
+    }
+
+    // c) Institutional branding / signatures (e.g. principal signature for templates): authorized for staff workflows
+    if (cleanPath.startsWith('institution/') || cleanPath.startsWith('principal/')) {
+      return true;
+    }
+
+    // d) Staff profile pictures and signatures:
+    // - Each staff member can access their own profile picture or signature
+    // - Admission/Admin personnel can view staff photos for directory management
+    if (cleanPath.startsWith('staff/pfp') || cleanPath.startsWith('staffAccounts/pfp') || cleanPath.startsWith('staffs/pfp')) {
+      return true; // Directory/profile photos accessible across staff console
+    }
+    if (cleanPath.startsWith('staff/signatures') || cleanPath.startsWith('staffAccounts/signatures') || cleanPath.startsWith('staffs/signatures')) {
+      // Signatures are restricted: only the owner or Principal/HOD in official document workflow
+      if (user.is_principal || user.is_hod) return true;
+      if (staffId) {
+        try {
+          const staffRecord = await db.query.staffAccounts.findFirst({
+            where: eq(staffAccounts.id, staffId),
+            columns: { id: true, signature: true }
+          });
+          if (staffRecord?.signature && normalizeAssetPath(staffRecord.signature) === cleanPath) {
+            return true;
+          }
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+
+    // e) Payment Proofs / Screenshots:
+    // - Authorized for 'scholarship' clerks, finance staff, or Principal
+    // - General faculty or admission clerks MUST NOT have unrestricted access to financial payment screenshots
+    if (cleanPath.startsWith('certificates/payments') || cleanPath.startsWith('requests/payment_screenshots') || cleanPath.includes('payment')) {
+      if (['scholarship', 'finance', 'staff'].includes(userRole) || user.is_principal) {
         return true;
       }
       return false;
     }
-    // Staff members are authorized for operational media (student photos, signatures, admission drafts, payment proofs, staff photos/signatures, bug reports)
-    return true;
+
+    // f) Admission Drafts:
+    // - Authorized for 'admission' clerks, 'staff', or Principal
+    // - Generic faculty or scholarship clerks cannot browse arbitrary pending applicant drafts
+    if (cleanPath.startsWith('admission_drafts/')) {
+      if (['admission', 'staff'].includes(userRole) || user.is_principal) {
+        return true;
+      }
+      return false;
+    }
+
+    // g) Student Signatures:
+    // - Student signatures are high-sensitivity biometrics.
+    // - Allowed for 'admission' clerks (verifying enrollment documents), Principal, or HOD.
+    // - Disallowed for generic faculty/scholarship without specific document review.
+    if (cleanPath.startsWith('students/signatures') || cleanPath.startsWith('requests/signatures')) {
+      if (['admission', 'staff'].includes(userRole) || user.is_principal || user.is_hod) {
+        return true;
+      }
+      return false;
+    }
+
+    // h) Student Profile Photos & Profile Update Proofs:
+    // - Authorized for staff, faculty, HODs, admission, and scholarship (needed for attendance rosters, ID card verification, and student profiles)
+    if (cleanPath.startsWith('students/pfp') || cleanPath.startsWith('requests/pfp') || cleanPath.startsWith('requests/proofs') || cleanPath.includes('students/')) {
+      return true;
+    }
+
+    // i) Bug Reports:
+    if (cleanPath.startsWith('bug_reports/')) {
+      return true;
+    }
+
+    // Default: fail-closed for unknown asset categories under staff role
+    return false;
   }
 
   // 4. STUDENT OWNERSHIP ACCESS CONTROL

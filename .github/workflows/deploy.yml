@@ -138,23 +138,35 @@ jobs:
       # 4. Post-Deployment Public Endpoint & Funnel Verification
       # -----------------------------------------------------------------
       - name: Verify Public Tailscale Funnel Ingress
+        id: health_check
         run: |
-          echo "Verifying public Tailscale Funnel endpoint reachability ..."
+          echo "Verifying public Tailscale Funnel endpoint reachability with retries..."
           PUBLIC_URL="https://kucet-dev-hp-pro-tower-280-g9-pci-desktop-pc.tailf6b4a7.ts.net/api/health"
-          PUB_STATUS=$(curl -so /dev/null -w "%{http_code}" --max-time 15 "$PUBLIC_URL" 2>/dev/null || echo "000")
-          if [ "$PUB_STATUS" = "200" ]; then
-            echo "✅ Public Tailscale Funnel HTTPS ingress is UP (HTTP 200)"
-          else
-            echo "⚠️  Public Funnel returned HTTP $PUB_STATUS — check tailscale funnel status"
-          fi
+          MAX_RETRIES=6
+          RETRY_INTERVAL=5
+          PUB_STATUS="000"
+
+          for i in $(seq 1 $MAX_RETRIES); do
+            echo "Attempt $i/$MAX_RETRIES: Checking $PUBLIC_URL ..."
+            PUB_STATUS=$(curl -so /dev/null -w "%{http_code}" --max-time 15 "$PUBLIC_URL" 2>/dev/null || echo "000")
+            if [ "$PUB_STATUS" = "200" ]; then
+              echo "✅ Public Tailscale Funnel HTTPS ingress is UP (HTTP 200)"
+              exit 0
+            fi
+            echo "Attempt $i returned HTTP $PUB_STATUS, waiting ${RETRY_INTERVAL}s before retry..."
+            sleep $RETRY_INTERVAL
+          done
+
+          echo "🚨 CRITICAL: Public Funnel verification failed after $MAX_RETRIES attempts (Last HTTP: $PUB_STATUS)."
+          exit 1
 
       # -----------------------------------------------------------------
       # 5. On failure: run rollback explicitly (if deploy.sh hasn't already)
       # -----------------------------------------------------------------
       - name: Emergency Rollback on Deploy Failure
-        if: failure() && steps.deploy.outcome == 'failure'
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.health_check.outcome == 'failure')
         run: |
-          echo "⚠️  Deploy step failed — checking if rollback is needed ..."
+          echo "⚠️  Deployment or Health Check verification failed — checking if rollback is needed ..."
           PREV_COMMIT="${{ github.event.before }}"
           if [ -n "$PREV_COMMIT" ] && [ "$PREV_COMMIT" != "0000000000000000000000000000000000000000" ]; then
             echo "Running explicit rollback to: $PREV_COMMIT"

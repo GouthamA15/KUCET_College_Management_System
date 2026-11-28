@@ -97,7 +97,9 @@ describe('Asset Authorization & Path Normalization Engine', () => {
 
   describe('canUserAccessAsset()', () => {
     const adminUser = { id: 1, email: 'admin@kucet.ac.in', role: 'admin' };
-    const staffUser = { id: 10, email: 'staff@kucet.ac.in', role: 'scholarship', staffId: 10 };
+    const scholarshipUser = { id: 10, email: 'scholarship@kucet.ac.in', role: 'scholarship', staffId: 10 };
+    const admissionUser = { id: 11, email: 'admission@kucet.ac.in', role: 'admission', staffId: 11 };
+    const facultyUser = { id: 12, email: 'faculty@kucet.ac.in', role: 'faculty', staffId: 12 };
     const studentUser = { id: 100, student_id: 100, roll_no: '21051A0501', email: 'stu100@kucet.ac.in', role: 'student' };
 
     it('should ALLOW static public assets without authentication', async () => {
@@ -113,6 +115,7 @@ describe('Asset Authorization & Path Normalization Engine', () => {
     it('should REJECT directory traversal attempts', async () => {
       const allowed = await canUserAccessAsset(adminUser, 'kucet/../../etc/passwd');
       expect(allowed).toBe(false);
+      expect(await canUserAccessAsset(adminUser, 'kucet/%2e%2e/%2e%2e/etc/passwd')).toBe(false);
     });
 
     it('should ALLOW Super Admin to access all assets (including backups)', async () => {
@@ -120,10 +123,31 @@ describe('Asset Authorization & Path Normalization Engine', () => {
       expect(await canUserAccessAsset(adminUser, 'kucet/backups/db_backup_2026.sql.gz')).toBe(true);
     });
 
-    it('should ALLOW Staff to access operational assets but DENY backup access', async () => {
-      expect(await canUserAccessAsset(staffUser, 'kucet/students/pfp/stu100_photo.webp')).toBe(true);
-      expect(await canUserAccessAsset(staffUser, 'kucet/admission_drafts/signatures/draft_sig.webp')).toBe(true);
-      expect(await canUserAccessAsset(staffUser, 'kucet/backups/db_backup_2026.sql.gz')).toBe(false);
+    it('should enforce role-based least privilege across staff categories', async () => {
+      // Backups denied for all staff roles
+      expect(await canUserAccessAsset(scholarshipUser, 'kucet/backups/db_backup_2026.sql.gz')).toBe(false);
+      expect(await canUserAccessAsset(admissionUser, 'kucet/backups/db_backup_2026.sql.gz')).toBe(false);
+      expect(await canUserAccessAsset(facultyUser, 'kucet/backups/db_backup_2026.sql.gz')).toBe(false);
+
+      // Admission drafts: admission allowed, scholarship/faculty denied
+      expect(await canUserAccessAsset(admissionUser, 'kucet/admission_drafts/signatures/draft_sig.webp')).toBe(true);
+      expect(await canUserAccessAsset(scholarshipUser, 'kucet/admission_drafts/signatures/draft_sig.webp')).toBe(false);
+      expect(await canUserAccessAsset(facultyUser, 'kucet/admission_drafts/signatures/draft_sig.webp')).toBe(false);
+
+      // Payment proofs: scholarship allowed, admission/faculty denied
+      expect(await canUserAccessAsset(scholarshipUser, 'kucet/certificates/payments/pay_screenshot_501.webp')).toBe(true);
+      expect(await canUserAccessAsset(admissionUser, 'kucet/certificates/payments/pay_screenshot_501.webp')).toBe(false);
+      expect(await canUserAccessAsset(facultyUser, 'kucet/certificates/payments/pay_screenshot_501.webp')).toBe(false);
+
+      // Student signatures: admission allowed, faculty/scholarship denied
+      expect(await canUserAccessAsset(admissionUser, 'kucet/students/signatures/stu100_sig.png')).toBe(true);
+      expect(await canUserAccessAsset(facultyUser, 'kucet/students/signatures/stu100_sig.png')).toBe(false);
+      expect(await canUserAccessAsset(scholarshipUser, 'kucet/students/signatures/stu100_sig.png')).toBe(false);
+
+      // Student profile photos: all staff roles allowed for rosters/identification
+      expect(await canUserAccessAsset(scholarshipUser, 'kucet/students/pfp/stu100_photo.webp')).toBe(true);
+      expect(await canUserAccessAsset(admissionUser, 'kucet/students/pfp/stu100_photo.webp')).toBe(true);
+      expect(await canUserAccessAsset(facultyUser, 'kucet/students/pfp/stu100_photo.webp')).toBe(true);
     });
 
     it('should ALLOW Student to access ONLY their own profile photo and signature', async () => {

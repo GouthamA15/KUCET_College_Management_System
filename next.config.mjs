@@ -74,10 +74,12 @@ const nextConfig = {
         // Intentionally ignore invalid or incomplete URLs during build/test environments
       }
     }
-    const devConnectSrc = process.env.NODE_ENV !== 'production' ? ' localhost:4000 ws://localhost:4000' : ' localhost:4000 ws://localhost:4000';
+    const isDev = process.env.NODE_ENV !== 'production';
+    const devConnectSrc = isDev ? ' localhost:4000 ws://localhost:4000' : '';
+    const scriptSrcEval = isDev ? " 'unsafe-eval'" : '';
     const cspHeader = `
       default-src 'self';
-      script-src 'self' 'unsafe-eval' 'unsafe-inline' https://static.cloudflareinsights.com;
+      script-src 'self'${scriptSrcEval} 'unsafe-inline' https://static.cloudflareinsights.com;
       worker-src 'self' blob:;
       child-src 'self' blob:;
       style-src 'self' 'unsafe-inline';

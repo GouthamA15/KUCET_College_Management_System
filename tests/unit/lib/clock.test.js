@@ -174,9 +174,9 @@ describe('Hardened Clock & Time Machine System Suite', () => {
   });
 
   // 13. Production Override Flag
-  it('Scenario 13: Time machine is permitted in production when ENABLE_TIME_MACHINE === "true"', () => {
+  it('Scenario 13: Time machine is permitted in production when testing flag is present', () => {
     process.env.NODE_ENV = 'production';
-    delete process.env.NEXT_PUBLIC_WORKING_ENV;
+    process.env.NEXT_PUBLIC_WORKING_ENV = 'testing';
     process.env.ENABLE_TIME_MACHINE = 'true';
 
     expect(isTimeMachineEnabled()).toBe(true);
@@ -184,6 +184,18 @@ describe('Hardened Clock & Time Machine System Suite', () => {
     const context = { headers: new Headers({ 'x-app-mock-date': '2030-01-01T00:00:00.000Z' }) };
     expect(Clock.isTimeTraveling(context)).toBe(true);
     expect(Clock.now(context).getFullYear()).toBe(2030);
+  });
+
+  it('Scenario 13b: Time machine is unconditionally locked down in production if NEXT_PUBLIC_WORKING_ENV !== "testing"', () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.NEXT_PUBLIC_WORKING_ENV;
+    process.env.ENABLE_TIME_MACHINE = 'true';
+
+    expect(isTimeMachineEnabled()).toBe(false);
+
+    const context = { headers: new Headers({ 'x-app-mock-date': '2030-01-01T00:00:00.000Z' }) };
+    expect(Clock.isTimeTraveling(context)).toBe(false);
+    expect(Clock.now(context).getFullYear()).toBe(Clock.getRealNow().getFullYear());
   });
 
   // 14. Clock.today() Strict IST Calendar Format

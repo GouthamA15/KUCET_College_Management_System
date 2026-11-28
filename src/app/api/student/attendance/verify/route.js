@@ -253,32 +253,21 @@ export async function POST(request) {
     if (idLogs.length > 0 && idLogs[0].student_id !== user.student_id) {
       const originalStudent = idLogs[0];
 
-      // PROXY DETECTED: Mark BOTH students as ABSENT
-      await db.transaction(async (tx) => {
-        // Original student
-        await tx.insert(studentAttendance)
-          .values({
-            assignment_id: session.assignment_id,
-            student_id: originalStudent.student_id,
-            date: session.attendance_date,
-            session: sessionNum,
-            status: 'ABSENT'
-          })
-          .onDuplicateKeyUpdate({ set: { status: 'ABSENT' } });
+      // PROXY DETECTED:
+      // Do NOT corrupt the original student's legitimate attendance record.
+      // Log the suspicious proxy attempt for the attempting student and deny access.
+      await db.insert(attendanceSessionLogs)
+        .values({
+          session_id: session.id,
+          student_id: user.student_id,
+          status: 'SUSPICIOUS_PROXY',
+          ip_address: ipAddress,
+          ua_hash: uaHash,
+          device_hash: finalDeviceId,
+          created_at: now
+        });
 
-        // Attempting student (user)
-        await tx.insert(studentAttendance)
-          .values({
-            assignment_id: session.assignment_id,
-            student_id: user.student_id,
-            date: session.attendance_date,
-            session: sessionNum,
-            status: 'ABSENT'
-          })
-          .onDuplicateKeyUpdate({ set: { status: 'ABSENT' } });
-      });
-
-      // Notify Faculty
+      // Notify Faculty via SSE of the proxy attempt
       try {
         const { broadcastUpdate } = await import('@/lib/sse');
         broadcastUpdate('PROXY_ATTEMPTED', {
@@ -290,7 +279,7 @@ export async function POST(request) {
         });
       } catch (_sseErr) { /* empty */ }
 
-      return apiError(`Proxy blocked: Student ${originalStudent.roll_no} attempted to proxy for you using their device/session. Both records have been flagged as ABSENT.`, 403);
+      return apiError(`Proxy blocked: Device already used by student ${originalStudent.roll_no}. Your attempt has been flagged and logged.`, 403);
     }
 
     // 2. Campus Wi-Fi & Device Telemetry:
