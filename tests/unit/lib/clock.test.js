@@ -173,29 +173,44 @@ describe('Hardened Clock & Time Machine System Suite', () => {
     expect(Clock.now(context).getFullYear()).toBe(Clock.getRealNow().getFullYear());
   });
 
-  // 13. Production Override Flag
-  it('Scenario 13: Time machine is permitted in production when testing flag is present', () => {
-    process.env.NODE_ENV = 'production';
-    process.env.NEXT_PUBLIC_WORKING_ENV = 'testing';
-    process.env.ENABLE_TIME_MACHINE = 'true';
+  // 13. Unconditional Production Lockdown across ALL env variable combinations
+  it('Scenario 13: Unconditionally disables time machine in production regardless of ENABLE_TIME_MACHINE, NEXT_PUBLIC_ENABLE_TIME_MACHINE, or NEXT_PUBLIC_WORKING_ENV', () => {
+    const combinations = [
+      { ENABLE_TIME_MACHINE: 'true' },
+      { NEXT_PUBLIC_ENABLE_TIME_MACHINE: 'true' },
+      { NEXT_PUBLIC_WORKING_ENV: 'testing' },
+      { ENABLE_TIME_MACHINE: 'true', NEXT_PUBLIC_ENABLE_TIME_MACHINE: 'true', NEXT_PUBLIC_WORKING_ENV: 'testing' },
+      { ENABLE_TIME_MACHINE: 'false', NEXT_PUBLIC_WORKING_ENV: 'production' },
+    ];
 
-    expect(isTimeMachineEnabled()).toBe(true);
+    for (const envVars of combinations) {
+      process.env.NODE_ENV = 'production';
+      delete process.env.ENABLE_TIME_MACHINE;
+      delete process.env.NEXT_PUBLIC_ENABLE_TIME_MACHINE;
+      delete process.env.NEXT_PUBLIC_WORKING_ENV;
+      Object.assign(process.env, envVars);
 
-    const context = { headers: new Headers({ 'x-app-mock-date': '2030-01-01T00:00:00.000Z' }) };
-    expect(Clock.isTimeTraveling(context)).toBe(true);
-    expect(Clock.now(context).getFullYear()).toBe(2030);
+      expect(isTimeMachineEnabled()).toBe(false);
+
+      const context = { headers: new Headers({ 'x-app-mock-date': '2030-01-01T00:00:00.000Z' }) };
+      expect(Clock.isTimeTraveling(context)).toBe(false);
+      expect(Clock.now(context).getFullYear()).toBe(Clock.getRealNow().getFullYear());
+    }
   });
 
-  it('Scenario 13b: Time machine is unconditionally locked down in production if NEXT_PUBLIC_WORKING_ENV !== "testing"', () => {
-    process.env.NODE_ENV = 'production';
-    delete process.env.NEXT_PUBLIC_WORKING_ENV;
-    process.env.ENABLE_TIME_MACHINE = 'true';
+  it('Scenario 13b: Permits time machine in development and test environments', () => {
+    for (const nodeEnv of ['development', 'test']) {
+      process.env.NODE_ENV = nodeEnv;
+      delete process.env.ENABLE_TIME_MACHINE;
+      delete process.env.NEXT_PUBLIC_ENABLE_TIME_MACHINE;
+      delete process.env.NEXT_PUBLIC_WORKING_ENV;
 
-    expect(isTimeMachineEnabled()).toBe(false);
+      expect(isTimeMachineEnabled()).toBe(true);
 
-    const context = { headers: new Headers({ 'x-app-mock-date': '2030-01-01T00:00:00.000Z' }) };
-    expect(Clock.isTimeTraveling(context)).toBe(false);
-    expect(Clock.now(context).getFullYear()).toBe(Clock.getRealNow().getFullYear());
+      const context = { headers: new Headers({ 'x-app-mock-date': '2030-01-01T00:00:00.000Z' }) };
+      expect(Clock.isTimeTraveling(context)).toBe(true);
+      expect(Clock.now(context).getFullYear()).toBe(2030);
+    }
   });
 
   // 14. Clock.today() Strict IST Calendar Format

@@ -255,12 +255,14 @@ export async function POST(request) {
 
       // PROXY DETECTED:
       // Do NOT corrupt the original student's legitimate attendance record.
-      // Log the suspicious proxy attempt for the attempting student and deny access.
-      await db.insert(attendanceSessionLogs)
+      // Log the suspicious proxy attempt for the attempting student and deny access pending faculty review.
+      const [proxyLogInsert] = await db.insert(attendanceSessionLogs)
         .values({
           session_id: session.id,
           student_id: user.student_id,
+          matched_student_id: originalStudent.student_id,
           status: 'SUSPICIOUS_PROXY',
+          review_status: 'PENDING',
           ip_address: ipAddress,
           ua_hash: uaHash,
           device_hash: finalDeviceId,
@@ -271,8 +273,10 @@ export async function POST(request) {
       try {
         const { broadcastUpdate } = await import('@/lib/sse');
         broadcastUpdate('PROXY_ATTEMPTED', {
+          log_id: proxyLogInsert?.insertId || null,
           assignment_id: session.assignment_id,
           session_number: sessionNum,
+          attempting_student_id: user.student_id,
           attempting_roll_no: user.roll_no,
           original_roll_no: originalStudent.roll_no,
           original_student_id: originalStudent.student_id

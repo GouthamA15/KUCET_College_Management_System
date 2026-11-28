@@ -48,14 +48,14 @@ export async function POST(req) {
       return apiError('Please provide a valid email address format.', 400);
     }
 
-    // 1. IP Rate Limiting (5 requests per 10 minutes)
-    const ipRate = await checkRateLimit(`admission_otp_ip:${ip}`, 5, 600);
+    // 1. IP Rate Limiting (5 requests per 10 minutes, failClosed)
+    const ipRate = await checkRateLimit(`admission_otp_ip:${ip}`, 5, 600, { failClosed: true });
     if (!ipRate.success) {
       return apiError('Too many requests from this network. Please try again after 10 minutes.', 429);
     }
 
-    // 2. Email Rate Limiting (3 requests per 10 minutes)
-    const emailRate = await checkRateLimit(`admission_otp_email:${cleanEmail}`, 3, 600);
+    // 2. Email Rate Limiting (3 requests per 10 minutes, failClosed)
+    const emailRate = await checkRateLimit(`admission_otp_email:${cleanEmail}`, 3, 600, { failClosed: true });
     if (!emailRate.success) {
       return apiError('Too many verification requests for this email. Please try again after 10 minutes.', 429);
     }

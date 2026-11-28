@@ -5,7 +5,7 @@ import { PasswordResetService } from '@/services/identity/PasswordResetService';
 export async function POST(req) {
   try {
     const key = getTieredKey(req, 'reset_password_post');
-    const rateCheck = await checkRateLimit(key, 5, 900);
+    const rateCheck = await checkRateLimit(key, 5, 900, { failClosed: true });
     if (!rateCheck.success) {
       return apiError('Too many password reset attempts. Please try again in 15 minutes.', 429);
     }

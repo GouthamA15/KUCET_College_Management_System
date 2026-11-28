@@ -166,14 +166,46 @@ jobs:
       - name: Emergency Rollback on Deploy Failure
         if: failure() && (steps.deploy.outcome == 'failure' || steps.health_check.outcome == 'failure')
         run: |
-          echo "⚠️  Deployment or Health Check verification failed — checking if rollback is needed ..."
+          echo "⚠️  Deployment or Health Check verification failed — resolving previous healthy commit for rollback ..."
           PREV_COMMIT="${{ github.event.before }}"
-          if [ -n "$PREV_COMMIT" ] && [ "$PREV_COMMIT" != "0000000000000000000000000000000000000000" ]; then
+
+          if [ -z "$PREV_COMMIT" ] || [ "$PREV_COMMIT" = "0000000000000000000000000000000000000000" ] || [ "$PREV_COMMIT" = "${{ github.sha }}" ]; then
+            if [ -f /var/log/kucet/deployments.json ]; then
+              PREV_COMMIT=$(python3 -c 'import json,sys; t=sys.argv[1]; r=json.load(open("/var/log/kucet/deployments.json")); s=[x.get("new_commit") for x in reversed(r) if x.get("status")=="success" and x.get("new_commit") and x.get("new_commit")!=t]; p=[x.get("prev_commit") for x in reversed(r) if x.get("prev_commit") and x.get("prev_commit") not in ("unknown",t)]; print((s+p+[""])[0])' "${{ github.sha }}" 2>/dev/null || true)
+            fi
+          fi
+
+          if [ -z "$PREV_COMMIT" ] || [ "$PREV_COMMIT" = "0000000000000000000000000000000000000000" ]; then
+            PREV_COMMIT=$(git -C /var/www/kucet-cms rev-parse HEAD~1 2>/dev/null || true)
+          fi
+
+          if [ -n "$PREV_COMMIT" ] && [ "$PREV_COMMIT" != "0000000000000000000000000000000000000000" ] && [ "$PREV_COMMIT" != "${{ github.sha }}" ]; then
             echo "Running explicit rollback to: $PREV_COMMIT"
-            bash ./DEPLOYMENT_PACKAGE/SCRIPTS/rollback.sh "$PREV_COMMIT" || \
-              echo "🚨 CRITICAL: Emergency rollback also failed! Manual intervention required."
+            if ! bash ./DEPLOYMENT_PACKAGE/SCRIPTS/rollback.sh "$PREV_COMMIT"; then
+              echo "🚨 CRITICAL: Emergency rollback failed! Manual intervention required."
+              exit 1
+            fi
+
+            if [ "${{ steps.health_check.outcome }}" = "failure" ]; then
+              echo "Verifying public Tailscale Funnel endpoint after rollback ..."
+              PUBLIC_URL="https://kucet-dev-hp-pro-tower-280-g9-pci-desktop-pc.tailf6b4a7.ts.net/api/health"
+              FUNNEL_OK=false
+              for i in 1 2 3; do
+                RB_PUB_STATUS=$(curl -so /dev/null -w "%{http_code}" --max-time 15 "$PUBLIC_URL" 2>/dev/null || echo "000")
+                if [ "$RB_PUB_STATUS" = "200" ]; then
+                  FUNNEL_OK=true
+                  break
+                fi
+                sleep 5
+              done
+              if [ "$FUNNEL_OK" != "true" ]; then
+                echo "🚨 CRITICAL: Rollback local health passed, but public Funnel verification failed (HTTP $RB_PUB_STATUS)."
+                exit 1
+              fi
+            fi
           else
-            echo "No valid previous commit found. Skipping automatic rollback."
+            echo "🚨 CRITICAL: No valid previous commit found for rollback! Manual intervention required."
+            exit 1
           fi
 
       # -----------------------------------------------------------------

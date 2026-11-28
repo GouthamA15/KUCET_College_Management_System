@@ -778,26 +778,27 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       console.info('[AttendanceSync] Student verified, refreshing...');
       fetchAttendanceStatus();
     } else if (data.type === 'PROXY_ATTEMPTED' && data.payload.assignment_id === assignment.id) {
-      const { attempting_roll_no, original_roll_no, original_student_id } = data.payload;
-      
+      const { attempting_roll_no, original_roll_no } = data.payload;
+
+      // Original student's legitimate attendance record is strictly preserved!
       toast.error(
         (_t) => (
-          <div className="flex flex-col gap-1 border-l-4 border-red-600 pl-2">
-            <span className="font-black text-xs uppercase tracking-widest text-red-800">Security Breach Detected</span>
+          <div className="flex flex-col gap-1 border-l-4 border-amber-500 pl-2">
+            <span className="font-black text-xs uppercase tracking-widest text-amber-800">Shared-Device Collision Flagged</span>
             <div className="text-[11px] font-bold text-gray-700 leading-tight">
-              Student <span className="text-red-600">{original_roll_no}</span> attempted proxy for <span className="text-blue-700">{attempting_roll_no}</span>.
+              Attempt by <span className="text-red-600">{attempting_roll_no}</span> matched device already used by <span className="text-blue-700">{original_roll_no}</span>.
             </div>
             <div className="text-[9px] font-bold text-gray-500 uppercase mt-1">
-              Action: {original_roll_no} marked as ABSENT.
+              Status: {original_roll_no} preserved; {attempting_roll_no} awaiting faculty review.
             </div>
           </div>
         ),
         { 
           duration: 10000, 
-          id: `proxy-${original_roll_no}`,
+          id: `proxy-${attempting_roll_no}-${original_roll_no}`,
           style: {
             borderRadius: '0px',
-            border: '1px solid #fee2e2',
+            border: '1px solid #fde68a',
             background: '#fff',
             boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
             padding: '12px'
@@ -805,16 +806,10 @@ export function FacultyAttendanceProvider({ assignment, children }) {
         }
       );
 
-      setVerifiedStudentIds(prev => {
-        const next = new Set(prev);
-        next.delete(original_student_id);
-        return next;
-      });
-
-      setAttendanceStatusMap(prev => ({
-        ...prev,
-        [original_student_id]: 'ABSENT'
-      }));
+      // Signal refresh event cleanly so ProxyReviewPanel picks up the newly logged SUSPICIOUS_PROXY event
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('kucet:proxy-event-logged', { detail: data.payload }));
+      }
     }
   }, [assignment.id, fetchAttendanceStatus]);
 

@@ -2,13 +2,14 @@ import Header from '@/components/Header';
 import HeaderMobileView from '@/components/Header-MobileView';
 import HomeLoginLanding from '@/components/HomeLoginLanding.client';
 import Footer from '@/app/components/Footer/Footer';
+import { isTimeMachineEnabled } from '@/lib/clock';
 
 export default async function Home({ searchParams }) {
   const sp = await searchParams;
   const error = Array.isArray(sp?.error) ? sp.error[0] : sp?.error ?? null;
   const login = sp?.login === 'true' ? 'staff' : 'student';
 
-  const isTesting = process.env.NEXT_PUBLIC_WORKING_ENV === 'testing';
+  const isTesting = isTimeMachineEnabled();
 
   return (
     <div className="min-h-screen bg-slate-50 relative flex flex-col">

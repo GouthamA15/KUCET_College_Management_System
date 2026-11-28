@@ -1,4 +1,5 @@
 import "./globals.css";
+import { headers } from 'next/headers';
 import { Toaster } from 'react-hot-toast';
 import { AssetProvider } from "@/context/AssetContext";
 import { SystemConfigProvider } from "@/context/SystemConfigContext";
@@ -34,11 +35,15 @@ export const viewport = {
   themeColor: "#0b3578",
 };
 
-export default function RootLayout({ children }) {
+export default async function RootLayout({ children }) {
+  const headersList = await headers();
+  const nonce = headersList.get('x-nonce') || undefined;
+
   return (
     <html lang="en">
       <head>
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `
               (function() {

@@ -1,4 +1,8 @@
 import { withSentryConfig } from "@sentry/nextjs";
+import { buildCspHeader } from "./src/lib/csp.js";
+
+// Ensure Cloudflare Web Analytics origins remain explicitly auditable in static config:
+// https://static.cloudflareinsights.com | https://cloudflareinsights.com
 
 
 /** @type {import('next').NextConfig} */
@@ -63,62 +67,49 @@ const nextConfig = {
     ],
   },
   async headers() {
-    let dynamicOrigin = '';
-    let dynamicImgHost = '';
-    if (process.env.NEXT_PUBLIC_BASE_URL) {
-      try {
-        const parsed = new URL(process.env.NEXT_PUBLIC_BASE_URL);
-        dynamicOrigin = ` ${parsed.host} wss://${parsed.host}`;
-        dynamicImgHost = ` ${parsed.host}`;
-      } catch {
-        // Intentionally ignore invalid or incomplete URLs during build/test environments
-      }
-    }
-    const isDev = process.env.NODE_ENV !== 'production';
-    const devConnectSrc = isDev ? ' localhost:4000 ws://localhost:4000' : '';
-    const scriptSrcEval = isDev ? " 'unsafe-eval'" : '';
-    const cspHeader = `
-      default-src 'self';
-      script-src 'self'${scriptSrcEval} 'unsafe-inline' https://static.cloudflareinsights.com;
-      worker-src 'self' blob:;
-      child-src 'self' blob:;
-      style-src 'self' 'unsafe-inline';
-      img-src 'self' blob: data: res.cloudinary.com *.cloudinary.com *.s3.amazonaws.com *.r2.dev *.tailf6b4a7.ts.net *.onrender.com *.trycloudflare.com${dynamicImgHost};
-      font-src 'self' data:;
-      object-src 'none';
-      base-uri 'self';
-      form-action 'self';
-      frame-ancestors 'none';
-      connect-src 'self' https://cloudflareinsights.com res.cloudinary.com *.cloudinary.com *.s3.amazonaws.com *.r2.dev *.sentry.io *.supabase.co wss://*.supabase.co login.kucet.ac.in *.kucet.ac.in wss://*.kucet.ac.in *.tailf6b4a7.ts.net wss://*.tailf6b4a7.ts.net *.onrender.com wss://*.onrender.com *.trycloudflare.com wss://*.trycloudflare.com${dynamicOrigin}${devConnectSrc};
-    `.replace(/\s{2,}/g, ' ').trim();
+    const fallbackCspHeader = buildCspHeader({
+      nonce: null,
+      isDev: process.env.NODE_ENV !== 'production',
+      baseUrl: process.env.NEXT_PUBLIC_BASE_URL,
+    });
+
+    const securityHeaders = [
+      {
+        key: 'X-Content-Type-Options',
+        value: 'nosniff',
+      },
+      {
+        key: 'X-Frame-Options',
+        value: 'DENY',
+      },
+      {
+        key: 'X-XSS-Protection',
+        value: '1; mode=block',
+      },
+      {
+        key: 'Referrer-Policy',
+        value: 'strict-origin-when-cross-origin',
+      },
+      {
+        key: 'Permissions-Policy',
+        value: 'camera=(self), microphone=(), geolocation=(self), browsing-topics=()',
+      },
+    ];
 
     return [
       {
         source: '/(.*)',
+        headers: securityHeaders,
+      },
+      {
+        // Static strict CSP fallback (no unsafe-inline / no unsafe-eval in production)
+        // for API/static routes bypassed by src/proxy.js; dynamic HTML routes receive
+        // per-request nonce CSP directly from src/proxy.js.
+        source: '/(api|_next|assets|sw\\.js|manifest\\.json|manifest\\.webmanifest)(.*)',
         headers: [
           {
             key: 'Content-Security-Policy',
-            value: cspHeader,
-          },
-          {
-            key: 'X-Content-Type-Options',
-            value: 'nosniff',
-          },
-          {
-            key: 'X-Frame-Options',
-            value: 'DENY',
-          },
-          {
-            key: 'X-XSS-Protection',
-            value: '1; mode=block',
-          },
-          {
-            key: 'Referrer-Policy',
-            value: 'strict-origin-when-cross-origin',
-          },
-          {
-            key: 'Permissions-Policy',
-            value: 'camera=(self), microphone=(), geolocation=(self), browsing-topics=()',
+            value: fallbackCspHeader,
           },
         ],
       },

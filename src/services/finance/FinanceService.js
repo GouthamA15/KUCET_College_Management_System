@@ -202,7 +202,7 @@ export class FinanceService {
    * @param {Object} params { transactionId, paymentHash, studentId, requestId, feePaymentId, upiId, amount }
    * @returns {Promise<{ isFlagged: boolean, flagDetails: Object | null }>}
    */
-  static async verifyTransactionIntegrity({ transactionId, paymentHash, studentId, requestId, feePaymentId, upiId, _amount, dbClient }) {
+  static async verifyTransactionIntegrity({ transactionId, paymentHash, studentId: _studentId, requestId, feePaymentId, upiId, _amount, dbClient }) {
     const executor = dbClient || db;
     let isFlagged = false;
     let flagDetails = null;
@@ -246,7 +246,7 @@ export class FinanceService {
           )
         });
 
-        if (conflictReq && (conflictReq.student_id !== studentId || (requestId && conflictReq.request_id !== requestId))) {
+        if (conflictReq && (!requestId || conflictReq.request_id !== requestId)) {
           isFlagged = true;
           flagDetails = { 
             type: 'UTR_CONFLICT_REQUEST', 
@@ -266,7 +266,7 @@ export class FinanceService {
         )
       });
 
-      if (conflictHash && (conflictHash.student_id !== studentId || (requestId && conflictHash.request_id !== requestId))) {
+      if (conflictHash && (!requestId || conflictHash.request_id !== requestId)) {
         isFlagged = true;
         flagDetails = {
           type: 'HASH_CONFLICT',

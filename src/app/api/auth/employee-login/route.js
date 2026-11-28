@@ -11,7 +11,7 @@ import { z } from 'zod';
 export async function POST(request) {
   try {
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 'anonymous';
-    const rateCheck = await checkRateLimit(getTieredKey(request, 'login_employee'), 5, 900);
+    const rateCheck = await checkRateLimit(getTieredKey(request, 'login_employee'), 5, 900, { failClosed: true });
     
     if (!rateCheck.success) {
       return apiError('Too many login attempts. Please try again later.', 429);
@@ -28,7 +28,7 @@ export async function POST(request) {
     const validatedData = loginSchema.parse(json);
     const { email, password, rememberMe } = validatedData;
 
-    const accountLock = await checkRateLimit(`login_employee_acct:${email}`, 8, 1800);
+    const accountLock = await checkRateLimit(`login_employee_acct:${email}`, 8, 1800, { failClosed: true });
     if (!accountLock.success) {
       return apiError('Account temporarily locked due to too many failed attempts.', 429);
     }

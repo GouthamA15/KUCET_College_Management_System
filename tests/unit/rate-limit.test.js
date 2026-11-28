@@ -1,6 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkRateLimit, _testInternals } from '@/lib/rate-limit';
 
+const mockRedisLimit = vi.fn();
+
+vi.mock('@upstash/redis', () => ({
+  Redis: vi.fn(function () { return {}; }),
+}));
+
+vi.mock('@upstash/ratelimit', () => {
+  const RatelimitMock = vi.fn(function () {
+    return { limit: mockRedisLimit };
+  });
+  RatelimitMock.slidingWindow = vi.fn();
+  return { Ratelimit: RatelimitMock };
+});
+
 vi.mock('@/db', () => ({
   db: {
     query: {
@@ -22,67 +36,129 @@ vi.mock('@/lib/logger', () => ({
   },
 }));
 
-describe('Robust 3-Tier Rate Limiter Engine', () => {
+describe('SEC-03: Robust 3-Tier Rate Limiter & Fail-Closed Protection Suite', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     _testInternals.clearMemoryCache();
     delete process.env.UPSTASH_REDIS_REST_URL;
     delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    delete process.env.RATE_LIMIT_MULTI_INSTANCE;
   });
 
-  it('falls back to in-memory cache when DB query fails and enforces limits', async () => {
+  it('1. Redis Failure Fallback: cleanly falls back to MySQL when Upstash Redis throws', async () => {
+    process.env.UPSTASH_REDIS_REST_URL = 'https://mock-redis.upstash.io';
+    process.env.UPSTASH_REDIS_REST_TOKEN = 'mock-token';
+    mockRedisLimit.mockRejectedValueOnce(new Error('ETIMEDOUT Redis Socket Timeout'));
+
+    const { db } = await import('@/db');
+    db.query.rateLimits.findFirst.mockResolvedValueOnce(null);
+    db.insert.mockReturnValueOnce({ values: vi.fn().mockResolvedValueOnce({}) });
+
+    const res = await checkRateLimit('redis-fail-key', 5, 60, { failClosed: true });
+    expect(res.success).toBe(true);
+    expect(res.backend).toBe('mysql');
+    expect(res.remaining).toBe(4);
+  });
+
+  it('2. Database Failure Fallback: falls back to bounded in-memory limiter and enforces limits', async () => {
     const { db } = await import('@/db');
     db.query.rateLimits.findFirst.mockRejectedValue(new Error('Connection terminated'));
 
     const testKey = 'test-fallback-key-1';
 
-    // 1st attempt: limit 3
-    const res1 = await checkRateLimit(testKey, 3, 60);
-    expect(res1.success).toBe(true);
-    expect(res1.remaining).toBe(2);
+    const res1 = await checkRateLimit(testKey, 3, 60, { failClosed: true });
+    expect(res1).toMatchObject({ success: true, remaining: 2, backend: 'memory' });
 
-    // 2nd attempt
-    const res2 = await checkRateLimit(testKey, 3, 60);
-    expect(res2.success).toBe(true);
-    expect(res2.remaining).toBe(1);
+    const res2 = await checkRateLimit(testKey, 3, 60, { failClosed: true });
+    expect(res2).toMatchObject({ success: true, remaining: 1, backend: 'memory' });
 
-    // 3rd attempt
-    const res3 = await checkRateLimit(testKey, 3, 60);
-    expect(res3.success).toBe(true);
-    expect(res3.remaining).toBe(0);
+    const res3 = await checkRateLimit(testKey, 3, 60, { failClosed: true });
+    expect(res3).toMatchObject({ success: true, remaining: 0, backend: 'memory' });
 
-    // 4th attempt - should exceed limit
-    const res4 = await checkRateLimit(testKey, 3, 60);
-    expect(res4.success).toBe(false);
-    expect(res4.remaining).toBe(0);
+    // 4th attempt - exceeded
+    const res4 = await checkRateLimit(testKey, 3, 60, { failClosed: true });
+    expect(res4).toMatchObject({ success: false, remaining: 0, backend: 'memory' });
   });
 
-  it('supports failClosed option when memory rate limit fails or is requested', async () => {
+  it('3. Multi-Instance Protection: fails closed immediately if distributed stores fail while RATE_LIMIT_MULTI_INSTANCE=true', async () => {
+    process.env.RATE_LIMIT_MULTI_INSTANCE = 'true';
+    const { db } = await import('@/db');
+    db.query.rateLimits.findFirst.mockRejectedValueOnce(new Error('MySQL unreachable'));
+
+    const res = await checkRateLimit('multi-instance-otp', 5, 600, { failClosed: true });
+    expect(res.success).toBe(false);
+    expect(res.remaining).toBe(0);
+    expect(res.reason).toBe('DISTRIBUTED_STORE_UNAVAILABLE');
+  });
+
+  it('4. Fallback Cache Exhaustion: fails closed instead of evicting active lockouts when failClosed=true', async () => {
     const { db } = await import('@/db');
     db.query.rateLimits.findFirst.mockRejectedValue(new Error('DB Offline'));
 
-    // Check that standard in-memory rate limiting works with failClosed
-    const res = await checkRateLimit('failclosed-test', 1, 60, { failClosed: true });
-    expect(res.success).toBe(true);
-    expect(res.remaining).toBe(0);
+    const futureExpiry = Date.now() + 60_000;
+    // Fill fallback memory cache up to MEMORY_CACHE_MAX_ENTRIES (5000)
+    for (let i = 0; i < _testInternals.MEMORY_CACHE_MAX_ENTRIES; i++) {
+      _testInternals.seedMemoryEntry(`attacker_flood_${i}`, 1, futureExpiry);
+    }
+    expect(_testInternals.getMemoryCacheSize()).toBe(_testInternals.MEMORY_CACHE_MAX_ENTRIES);
 
-    // Second call exceeds
-    const res2 = await checkRateLimit('failclosed-test', 1, 60, { failClosed: true });
-    expect(res2.success).toBe(false);
-    expect(res2.remaining).toBe(0);
+    // Unseen key under failClosed=true must be rejected cleanly with FALLBACK_EXHAUSTED
+    const res = await checkRateLimit('legit_or_new_key', 5, 60, { failClosed: true });
+    expect(res.success).toBe(false);
+    expect(res.remaining).toBe(0);
+    expect(res.reason).toBe('FALLBACK_EXHAUSTED');
+    // Existing entries were NOT evicted
+    expect(_testInternals.getMemoryCacheSize()).toBe(_testInternals.MEMORY_CACHE_MAX_ENTRIES);
   });
 
-  it('resets memory counter after window expires', async () => {
+  it('5. Simultaneous Requests: enforces linearizable limits under parallel load without bypassing', async () => {
+    const { db } = await import('@/db');
+    db.query.rateLimits.findFirst.mockRejectedValue(new Error('DB Offline'));
+
+    const key = 'concurrent-burst-key';
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => checkRateLimit(key, 4, 60, { failClosed: true }))
+    );
+
+    const allowed = results.filter((r) => r.success);
+    const blocked = results.filter((r) => !r.success);
+    expect(allowed.length).toBe(4);
+    expect(blocked.length).toBe(6);
+  });
+
+  it('6. MySQL Insert Race Handling (ER_DUP_ENTRY): simultaneous insert race increments existing key instead of failing', async () => {
+    const { db } = await import('@/db');
+    db.query.rateLimits.findFirst
+      .mockResolvedValueOnce(null) // First read returns null
+      .mockResolvedValueOnce({ key_name: 'race-key', points: 1, expire_at: new Date(Date.now() + 60_000) });
+
+    const dupError = Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' });
+    db.insert.mockReturnValueOnce({
+      values: vi.fn().mockRejectedValueOnce(dupError),
+    });
+    db.update.mockReturnValueOnce({
+      set: vi.fn().mockReturnValueOnce({
+        where: vi.fn().mockResolvedValueOnce([{ affectedRows: 1 }]),
+      }),
+    });
+
+    const res = await checkRateLimit('race-key', 5, 60, { failClosed: true });
+    expect(res.success).toBe(true);
+    expect(res.backend).toBe('mysql');
+    expect(res.remaining).toBe(3);
+  });
+
+  it('7. Resets memory counter cleanly after window expires', async () => {
     const { db } = await import('@/db');
     db.query.rateLimits.findFirst.mockRejectedValue(new Error('DB Offline'));
 
     const testKey = 'test-expire-key';
-    const res1 = await checkRateLimit(testKey, 1, 0.01); // 10ms window
+    const res1 = await checkRateLimit(testKey, 1, 0.01, { failClosed: true });
     expect(res1.success).toBe(true);
 
     await new Promise((resolve) => setTimeout(resolve, 30));
 
-    const res2 = await checkRateLimit(testKey, 1, 0.01);
+    const res2 = await checkRateLimit(testKey, 1, 0.01, { failClosed: true });
     expect(res2.success).toBe(true);
   });
 });

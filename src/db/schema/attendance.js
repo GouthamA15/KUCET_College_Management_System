@@ -72,14 +72,20 @@ export const attendanceSessionLogs = mysqlTable('attendance_session_logs', {
   id: int('id').autoincrement().primaryKey().notNull(),
   session_id: int('session_id').notNull(),
   student_id: int('student_id').notNull(),
+  matched_student_id: int('matched_student_id'),
   device_hash: varchar('device_hash', { length: 255 }),
   ip_address: varchar('ip_address', { length: 45 }),
   ua_hash: varchar('ua_hash', { length: 32 }),
-  status: mysqlEnum('status', ['SUCCESS', 'FAILED_LOCATION', 'FAILED_EXPIRED', 'FAILED_PIN', 'LOCKED']).default('SUCCESS'),
+  status: mysqlEnum('status', ['SUCCESS', 'FAILED_LOCATION', 'FAILED_EXPIRED', 'FAILED_PIN', 'LOCKED', 'SUSPICIOUS_PROXY']).default('SUCCESS'),
+  review_status: mysqlEnum('review_status', ['PENDING', 'LEGITIMATE_SHARED_DEVICE', 'CONFIRMED_PROXY']),
+  reviewed_by_staff_id: int('reviewed_by_staff_id'),
+  reviewed_at: timestamp('reviewed_at'),
+  review_notes: text('review_notes'),
   created_at: timestamp('created_at').defaultNow(),
 }, (table) => ({
   sessionIpUaIdx: index('idx_session_ip_ua').on(table.session_id, table.ip_address, table.ua_hash),
   studentSessionIdx: index('idx_asl_student_session').on(table.student_id, table.session_id),
+  sessionStatusReviewIdx: index('idx_asl_session_status_review').on(table.session_id, table.status, table.review_status),
 }));
 
 export const studentAttendanceDisputes = mysqlTable('student_attendance_disputes', {

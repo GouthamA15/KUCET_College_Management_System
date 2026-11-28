@@ -17,7 +17,7 @@ export async function POST(req) {
       clientIp = xff ? xff.split(',')[0].trim() : `anon-${crypto.randomBytes(4).toString('hex')}`;
     }
 
-    const rateCheck = await checkRateLimit(`forgot_pwd_staff:${clientIp}`, 3, 900); // 3 per 15 min
+    const rateCheck = await checkRateLimit(`forgot_pwd_staff:${clientIp}`, 3, 900, { failClosed: true }); // 3 per 15 min
     if (!rateCheck.success) {
       const retryAfter = rateCheck.resetIn || rateCheck.ttl || rateCheck.reset || 900;
       return NextResponse.json(

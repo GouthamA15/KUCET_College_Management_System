@@ -316,7 +316,7 @@ export class PaymentFraudService {
     transactionId,
     upiId,
     expectedAmount,
-    studentId,
+    studentId: _studentId,
     requestId,
     _draftId,
     reconciliationFixture = null,
@@ -368,7 +368,7 @@ export class PaymentFraudService {
             )
           });
 
-          if (conflictReq && (conflictReq.student_id !== studentId || (requestId && conflictReq.request_id !== requestId))) {
+          if (conflictReq && (!requestId || conflictReq.request_id !== requestId)) {
             flags.push(FRAUD_FLAGS.UTR_ALREADY_USED);
             // Privacy protection: Do NOT expose other student's personal details
             explanations.push(
@@ -395,7 +395,7 @@ export class PaymentFraudService {
           )
         });
 
-        if (conflictSha && (conflictSha.student_id !== studentId || (requestId && conflictSha.request_id !== requestId))) {
+        if (conflictSha && (!requestId || conflictSha.request_id !== requestId)) {
           flags.push(FRAUD_FLAGS.EXACT_IMAGE_DUPLICATE);
           explanations.push(
             'Uploaded screenshot is byte-for-byte identical to a previously submitted payment proof.'

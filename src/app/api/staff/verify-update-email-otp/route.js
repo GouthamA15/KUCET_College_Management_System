@@ -16,7 +16,7 @@ export async function POST(req) {
     if (!user) return apiError('Unauthorized', 401);
 
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0] || 'anonymous';
-    const rateCheck = await checkRateLimit(`otp_verify_staff_${user.id}`, 8, 900); // 8 attempts per 15 min
+    const rateCheck = await checkRateLimit(`otp_verify_staff_${user.id}`, 8, 900, { failClosed: true }); // 8 attempts per 15 min
     
     if (!rateCheck.success) {
       return apiError('Too many verification attempts. Please try again in 15 minutes.', 429);

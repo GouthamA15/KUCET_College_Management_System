@@ -8,6 +8,7 @@ import dynamic from 'next/dynamic';
 import LectureTopicModal from './LectureTopicModal';
 import BulkAttendanceModal from './BulkAttendanceModal';
 import ReuseAttendanceModal from './ReuseAttendanceModal';
+import ProxyReviewPanel from './ProxyReviewPanel';
 import { formatDate } from '@/lib/date';
 import ImageWithLoading from '@/components/ui/ImageWithLoading';
 
@@ -928,6 +929,7 @@ export default function AttendanceSheet({ onBack, mode }) {
       {/* MODE SPECIFIC PANELS */}
       {assignment.is_active && mode === 'gps' && <SessionControlPanel />}
       {assignment.is_active && mode === 'qr' && <QRScannerPanel onScanSuccess={handleQRScan} onScannerStop={handleQRStop} />}
+      {assignment?.id && <ProxyReviewPanel assignmentId={assignment.id} />}
 
       {/* FACULTY ACADEMIC CALENDAR */}
       <FacultyAcademicCalendar

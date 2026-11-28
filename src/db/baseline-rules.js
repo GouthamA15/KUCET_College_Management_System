@@ -366,6 +366,24 @@ const BASELINE_RULES = [
     },
     getReason: () => 'logical attendance archival columns and student_streak_snapshots already exist',
   },
+  {
+    id: 40,
+    description: '0040_proxy_attendance_review',
+    getEntries: (entries) => entries.filter((e) => e.idx === 40),
+    isSatisfied: async (conn) => {
+      const [cols] = await conn.query(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = DATABASE()
+           AND table_name = 'attendance_session_logs'
+           AND column_name IN ('matched_student_id', 'review_status', 'reviewed_by_staff_id', 'reviewed_at', 'review_notes')`
+      );
+      const [idx] = await conn.query(
+        'SELECT COUNT(*) as count FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = "attendance_session_logs" AND index_name = "idx_asl_session_status_review"'
+      );
+      return (cols || []).length >= 5 && Number(idx?.[0]?.count || 0) > 0;
+    },
+    getReason: () => 'attendance_session_logs proxy review columns and index already exist',
+  },
 ];
 
 module.exports = {

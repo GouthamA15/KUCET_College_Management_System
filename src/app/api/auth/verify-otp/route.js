@@ -41,7 +41,7 @@ export async function POST(request) {
 
     // ─── FIX #5: Rate limiting — max 5 verify attempts per 10 min per identifier ───
     // Prevents 1-million OTP brute-force enumeration attacks.
-    const rateCheck = await checkRateLimit(`verify_otp:${identifier}`, 5, 600); // 5 per 10 min
+    const rateCheck = await checkRateLimit(`verify_otp:${identifier}`, 5, 600, { failClosed: true }); // 5 per 10 min
     if (!rateCheck.success) {
       const retryAfter = rateCheck.resetIn || rateCheck.ttl || rateCheck.reset || 600;
       return NextResponse.json(

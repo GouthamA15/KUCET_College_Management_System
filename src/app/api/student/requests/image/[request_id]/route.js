@@ -22,8 +22,11 @@ export async function GET(req, context) {
     }
 
     let isAuthorized = false;
-    const staffRoles = ['admin', 'admission', 'admission_clerk', 'scholarship', 'scholarship_clerk', 'faculty', 'hod', 'principal', 'staff'];
-    if (staffRoles.includes(user.role) || user.staffId || user.is_hod) {
+    const role = String(user.role || '').toLowerCase();
+    // Least privilege: financial/certificate-review roles + HODs endorsing Stage 1 Bonafide/NOC requests
+    // (excludes generic staff and non-HOD faculty)
+    const authorizedRoles = ['admin', 'super_admin', 'principal', 'admission', 'admission_clerk', 'scholarship', 'scholarship_clerk', 'finance', 'hod'];
+    if (authorizedRoles.includes(role) || user.is_principal || (role === 'faculty' && Boolean(user.is_hod))) {
       isAuthorized = true;
     }
 
@@ -52,7 +55,7 @@ export async function GET(req, context) {
     const assetValue = imageRow.payment_screenshot;
     return await serveAssetResponse(assetValue, {
       req,
-      cacheControl: 'public, max-age=86400, must-revalidate'
+      cacheControl: 'private, no-store, max-age=0, must-revalidate'
     });
 
   } catch (error) {

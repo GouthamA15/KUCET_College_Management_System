@@ -11,7 +11,7 @@ export async function POST(request) {
         const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || '127.0.0.1';
         
         // 0. RATE LIMITING (5 requests per minute per IP)
-        const rl = await checkRateLimit(`verify_cert_${ip}`, 5, 60);
+        const rl = await checkRateLimit(`verify_cert_${ip}`, 5, 60, { failClosed: true });
         if (!rl.success) {
             logger.warn(`[VERIFY_BLOCKED] Rate limit exceeded for IP: ${ip}`);
             return apiResponse({ valid: false, message: "Too many attempts. Please try again later." }, 429);

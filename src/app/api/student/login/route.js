@@ -19,8 +19,8 @@ export const POST = wrapHandler({
   handler: async (req, { data }) => {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0] || 'anonymous';
 
-    // ─── IP-based rate limit (existing) ───
-    const rateCheck = await checkRateLimit(getTieredKey(req, 'login_student'), 5, 900); // 5 attempts per 15 min
+    // ─── IP-based rate limit (failClosed) ───
+    const rateCheck = await checkRateLimit(getTieredKey(req, 'login_student'), 5, 900, { failClosed: true }); // 5 attempts per 15 min
     if (!rateCheck.success) {
       return apiError('Too many login attempts. Please try again later.', 429);
     }
@@ -29,7 +29,7 @@ export const POST = wrapHandler({
 
     // ─── FIX #8: Per-account lockout (8 attempts / 30 min per roll number) ───
     // Prevents distributed brute-force that bypasses the shared IP limit.
-    const accountLock = await checkRateLimit(`login_student_acct:${rollno}`, 8, 1800); // 8 per 30 min
+    const accountLock = await checkRateLimit(`login_student_acct:${rollno}`, 8, 1800, { failClosed: true }); // 8 per 30 min
     if (!accountLock.success) {
       return apiError('Account temporarily locked due to too many failed attempts. Please try again in 30 minutes.', 429);
     }

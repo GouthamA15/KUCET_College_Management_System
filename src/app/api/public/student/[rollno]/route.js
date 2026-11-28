@@ -31,18 +31,14 @@ const NO_CACHE_HEADERS = {
 };
 
 export async function GET(request, context) {
-  // 1. Anti-Enumeration & Distributed/Tiered Rate Limiting (15 req / minute per IP+UA)
-  try {
-    const rateLimitKey = getTieredKey(request, 'public-student-verify');
-    const { success } = await checkRateLimit(rateLimitKey, 15, 60);
-    if (!success) {
-      return NextResponse.json(
-        { error: 'Too many verification attempts. Please retry later.' },
-        { status: 429, headers: { ...NO_CACHE_HEADERS, 'Retry-After': '60' } }
-      );
-    }
-  } catch (rateErr) {
-    logger.warn({ rateErr: rateErr?.message }, '[PUBLIC_VERIFY_RATELIMIT_WARN]');
+  // 1. Anti-Enumeration & Distributed/Tiered Rate Limiting (15 req / minute per IP+UA, failClosed)
+  const rateLimitKey = getTieredKey(request, 'public-student-verify');
+  const rateCheck = await checkRateLimit(rateLimitKey, 15, 60, { failClosed: true });
+  if (!rateCheck.success) {
+    return NextResponse.json(
+      { error: 'Too many verification attempts. Please retry later.' },
+      { status: 429, headers: { ...NO_CACHE_HEADERS, 'Retry-After': '60' } }
+    );
   }
 
   const { rollno } = (await context?.params) || {};

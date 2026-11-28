@@ -112,19 +112,47 @@ export async function POST(request) {
     let createdRequestId = null;
     let routingResult = null;
 
+    let precomputedPaymentHash = null;
+    const isFileValidPrecheck = paymentScreenshotFile && typeof paymentScreenshotFile === 'object' && paymentScreenshotFile.size > 0;
+    if (isBonafide && isFileValidPrecheck) {
+      const buffer = Buffer.from(await paymentScreenshotFile.arrayBuffer());
+      precomputedPaymentHash = crypto.createHash('sha256').update(buffer).digest('hex');
+    }
+
     // --- TRANSACTION BOUNDARY ON DEDICATED PHYSICAL CONNECTION ---
-    // Guarantees deterministic advisory lock acquisition, transaction atomicity,
-    // and lock release strictly AFTER database commit has completed.
+    // Guarantees deterministic advisory lock acquisition strictly BEFORE transaction start
+    // (preventing InnoDB REPEATABLE READ snapshot staleness under concurrency),
+    // transaction atomicity, and lock release strictly AFTER database commit.
     const pool = getDb();
     const conn = await pool.getConnection();
     const tx = drizzle(conn, { schema, mode: 'default' });
 
     let acquiredLocks = [];
     let txResult = null;
+    let txStarted = false;
 
     try {
+      txScope: {
+      // 0. Acquire sorted payment advisory locks BEFORE beginTransaction()
+      // so any waiting worker starts its read snapshot after the lock holder commits.
+      if (isBonafide && (transactionId || precomputedPaymentHash)) {
+        const utrLockName = transactionId ? generatePaymentLockName('utr', transactionId) : null;
+        const hashLockName = precomputedPaymentHash ? generatePaymentLockName('hash', precomputedPaymentHash) : null;
+        const lockNames = [utrLockName, hashLockName].filter(Boolean).sort();
+
+        for (const lockName of lockNames) {
+          const [lockRes] = await conn.execute(`SELECT GET_LOCK(?, 10) as l`, [lockName]);
+          if (lockRes[0]?.l !== 1) {
+            txResult = { error: 'Payment verification lock timed out. Another request is currently being processed.', status: 408 };
+            break txScope;
+          }
+          acquiredLocks.push(lockName);
+        }
+      }
+
       // 1. Acquire parent-row lock on students
       await conn.beginTransaction();
+      txStarted = true;
 
       const lockedStudents = await tx.select({
         id: students.id,
@@ -146,7 +174,7 @@ export async function POST(request) {
         if (!semResult?.semester || typeof semResult.semester !== 'number') {
           await conn.rollback();
           txResult = { error: 'Active study semester cannot be resolved from the academic calendar. Please contact academic administration.', status: 400 };
-          return;
+          break txScope;
         }
         const studySemester = semResult.semester;
 
@@ -160,7 +188,7 @@ export async function POST(request) {
         if (!classification.isValid) {
           await conn.rollback();
           txResult = { error: classification.error || 'Invalid student classification or academic year.', status: 400 };
-          return;
+          break txScope;
         }
 
         // 4. Locking read of all lifetime Bonafide requests for this student
@@ -183,19 +211,19 @@ export async function POST(request) {
         if (feeEntitlement.conflictDetected) {
           await conn.rollback();
           txResult = { error: feeEntitlement.feeReason, status: 409 };
-          return;
+          break txScope;
         }
 
         if (feeEntitlement.isPendingLocked) {
           await conn.rollback();
           txResult = { error: feeEntitlement.feeReason, status: 409 };
-          return;
+          break txScope;
         }
 
         if (!feeEntitlement.canSubmit) {
           await conn.rollback();
           txResult = { error: feeEntitlement.feeReason, status: 409 };
-          return;
+          break txScope;
         }
 
         // 6. Server-Authoritative Fee Validation
@@ -205,7 +233,7 @@ export async function POST(request) {
         if (clientAmount !== requiredFee) {
           await conn.rollback();
           txResult = { error: `Invalid payment amount submitted. Server-calculated required fee is ₹${requiredFee}.`, status: 400 };
-          return;
+          break txScope;
         }
 
         let finalPaymentAmount = 0;
@@ -218,38 +246,20 @@ export async function POST(request) {
           if (!transactionId || transactionId.length === 0) {
             await conn.rollback();
             txResult = { error: 'Transaction Reference ID (UTR) is required for paid Bonafide requests.', status: 400 };
-            return;
+            break txScope;
           }
           const isFileValid = paymentScreenshotFile && typeof paymentScreenshotFile === 'object' && paymentScreenshotFile.size > 0;
           if (!isFileValid) {
             await conn.rollback();
             txResult = { error: 'Payment receipt screenshot is required for paid Bonafide requests.', status: 400 };
-            return;
+            break txScope;
           }
 
           finalPaymentAmount = 100;
           finalTransactionId = transactionId.trim();
+          finalPaymentHash = precomputedPaymentHash;
 
-          const buffer = Buffer.from(await paymentScreenshotFile.arrayBuffer());
-          finalPaymentHash = crypto.createHash('sha256').update(buffer).digest('hex');
-
-          // Deterministic Lexicographical Lock Ordering (Prevents Deadlocks)
-          // Lock names are bounded (<= 64 chars) and namespace-isolated
-          const utrLockName = generatePaymentLockName('utr', finalTransactionId);
-          const hashLockName = generatePaymentLockName('hash', finalPaymentHash);
-          const lockNames = [utrLockName, hashLockName].filter(Boolean).sort();
-
-          for (const lockName of lockNames) {
-            const [lockRes] = await conn.execute(`SELECT GET_LOCK(?, 10) as l`, [lockName]);
-            if (lockRes[0]?.l !== 1) {
-              await conn.rollback();
-              txResult = { error: 'Payment verification lock timed out. Another request is currently being processed.', status: 408 };
-              return;
-            }
-            acquiredLocks.push(lockName);
-          }
-
-          // Verify duplicate payment proof under active serialization
+          // Verify duplicate payment proof under active pre-transaction lock serialization
           const integrity = await FinanceService.verifyTransactionIntegrity({
             transactionId: finalTransactionId,
             paymentHash: finalPaymentHash,
@@ -263,7 +273,7 @@ export async function POST(request) {
               error: `Duplicate payment detected: This payment proof is already associated with an active request (${integrity.flagDetails?.type || 'CONFLICT'}).`,
               status: 409
             };
-            return;
+            break txScope;
           }
           isFlagged = integrity.isFlagged;
           flagDetails = integrity.flagDetails;
@@ -338,7 +348,7 @@ export async function POST(request) {
         if (existingActive.length > 0) {
           await conn.rollback();
           txResult = { error: 'An active request already exists for this certificate type. Please wait for it to be processed.', status: 409 };
-          return;
+          break txScope;
         }
 
         const { StudentCertificateService } = await import('@/services/StudentService');
@@ -390,14 +400,19 @@ export async function POST(request) {
         await conn.commit();
         txResult = { success: true, requestId: createdRequestId, is_flagged: false };
       }
+      } // end txScope
 
     } catch (err) {
       let rollbackSucceeded = false;
-      try { 
-        await conn.rollback(); 
+      if (txStarted) {
+        try {
+          await conn.rollback();
+          rollbackSucceeded = true;
+        } catch (rbErr) {
+          logger.warn({ err: rbErr?.message }, '[CONN_ROLLBACK_WARN]');
+        }
+      } else {
         rollbackSucceeded = true;
-      } catch (rbErr) { 
-        logger.warn({ err: rbErr?.message }, '[CONN_ROLLBACK_WARN]'); 
       }
       logger.error('Error during request creation transaction:', err);
       if (idempotencyStarted) await IdempotencyService.fail(idempotencyKey);

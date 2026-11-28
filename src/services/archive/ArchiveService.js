@@ -29,9 +29,14 @@ export class ArchiveService {
         db.select({ count: count() }).from(students).where(eq(students.is_archived, false)),
         db.execute(sql`
           SELECT COUNT(DISTINCT roll_no) AS count FROM (
-            SELECT roll_no FROM students WHERE is_archived = true
+            SELECT UPPER(TRIM(roll_no)) AS roll_no FROM students WHERE is_archived = true
             UNION
-            SELECT roll_no FROM archive_students
+            SELECT UPPER(TRIM(a.roll_no)) AS roll_no FROM archive_students a
+            WHERE NOT EXISTS (
+              SELECT 1 FROM students s_act
+              WHERE UPPER(TRIM(s_act.roll_no)) = UPPER(TRIM(a.roll_no))
+                AND s_act.is_archived = false
+            )
           ) AS union_archived_students
         `),
       ]);
@@ -57,7 +62,15 @@ export class ArchiveService {
           SELECT COUNT(*) AS count FROM (
             SELECT assignment_id, student_id, date, session FROM student_attendance WHERE is_archived = true
             UNION
-            SELECT assignment_id, student_id, date, session FROM archive_student_attendance
+            SELECT asa.assignment_id, asa.student_id, asa.date, asa.session FROM archive_student_attendance asa
+            WHERE NOT EXISTS (
+              SELECT 1 FROM student_attendance sa_act
+              WHERE sa_act.student_id = asa.student_id
+                AND sa_act.assignment_id = asa.assignment_id
+                AND sa_act.date = asa.date
+                AND sa_act.session = asa.session
+                AND sa_act.is_archived = false
+            )
           ) AS union_archived_attendance
         `),
         db.select({ count: count() }).from(studentMarks),

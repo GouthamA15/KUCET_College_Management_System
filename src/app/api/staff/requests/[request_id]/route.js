@@ -54,7 +54,12 @@ export async function PUT(request, { params }) {
             certificate_format: studentRequests.certificate_format,
             study_year: studentRequests.study_year,
             study_semester: studentRequests.study_semester,
-            academic_year: studentRequests.academic_year
+            academic_year: studentRequests.academic_year,
+            payment_amount: studentRequests.payment_amount,
+            transaction_id: studentRequests.transaction_id,
+            payment_hash: studentRequests.payment_hash,
+            is_flagged: studentRequests.is_flagged,
+            flag_details: studentRequests.flag_details
         })
         .from(studentRequests)
         .innerJoin(students, eq(studentRequests.student_id, students.id))
@@ -220,6 +225,72 @@ export async function PUT(request, { params }) {
             updateData.action_by_staff_id = staff.id;
             updateData.action_by_role = effectiveRole;
         } else if (status === 'APPROVED') {
+            // Fail-secure payment & fraud review verification before approval
+            let parsedFlagDetails = requestToUpdate.flag_details;
+            if (typeof parsedFlagDetails === 'string') {
+                try {
+                    parsedFlagDetails = JSON.parse(parsedFlagDetails);
+                } catch {
+                    parsedFlagDetails = { unparseable_flag: true };
+                }
+            }
+            const isOnlyHodUnavailable = Boolean(
+                parsedFlagDetails &&
+                typeof parsedFlagDetails === 'object' &&
+                !parsedFlagDetails.type &&
+                (!Array.isArray(parsedFlagDetails.flags) || parsedFlagDetails.flags.length === 0) &&
+                parsedFlagDetails.hod_unavailable === true &&
+                Object.keys(parsedFlagDetails).every((k) => ['hod_unavailable', 'reason', 'forwarded_at', 'forwarded_to'].includes(k))
+            );
+            const hasStoredPaymentFlag = Boolean(requestToUpdate.is_flagged) && !isOnlyHodUnavailable;
+
+            let liveIntegrity = { isFlagged: false, flagDetails: null };
+            const hasPaidEvidence = Number(requestToUpdate.payment_amount || 0) > 0 || Boolean(requestToUpdate.transaction_id) || Boolean(requestToUpdate.payment_hash);
+            if (hasPaidEvidence) {
+                const { FinanceService } = await import('@/services/finance/FinanceService');
+                liveIntegrity = await FinanceService.verifyTransactionIntegrity({
+                    transactionId: requestToUpdate.transaction_id,
+                    paymentHash: requestToUpdate.payment_hash,
+                    studentId: requestToUpdate.student_id,
+                    requestId: requestIdNum
+                });
+            }
+
+            if (hasStoredPaymentFlag || liveIntegrity.isFlagged) {
+                const fraudReviewConfirmed = body.fraud_review_confirmed === true;
+                const reviewReason = typeof body.review_reason === 'string' ? body.review_reason.trim() : '';
+                if (!fraudReviewConfirmed || reviewReason.length < 5) {
+                    return apiError(
+                        'Payment verification is flagged or conflicted. Confirm manual bank reconciliation (fraud_review_confirmed and review_reason) before approving.',
+                        409
+                    );
+                }
+
+                const { PaymentFraudService } = await import('@/services/finance/PaymentFraudService');
+                await PaymentFraudService.recordStaffDecision({
+                    recordId: requestIdNum,
+                    recordType: 'CERTIFICATE_REQUEST',
+                    previousStatus: 'NEEDS_REVIEW',
+                    newStatus: 'VERIFIED',
+                    staffId: staff.id,
+                    staffName: staff.name || effectiveRole,
+                    staffRole: effectiveRole,
+                    reason: reviewReason,
+                    verificationMethod: 'MANUAL_BANK_RECONCILIATION'
+                });
+
+                updateData.flag_details = {
+                    ...(parsedFlagDetails && typeof parsedFlagDetails === 'object' ? parsedFlagDetails : {}),
+                    ...(liveIntegrity.flagDetails ? { live_integrity: liveIntegrity.flagDetails } : {}),
+                    manual_review: {
+                        status: 'VERIFIED',
+                        verified_by_staff_id: staff.id,
+                        verified_at: now.toISOString(),
+                        reason: reviewReason
+                    }
+                };
+            }
+
             updateData.reject_reason = null;
             updateData.completed_at = now;
             updateData.action_by_staff_id = staff.id;
