@@ -63,6 +63,8 @@ next-env.d.ts
 # scripts
 /scripts/*
 !/scripts/deployment/
+!/scripts/security/
+!/scripts/security/**
 !/scripts/prepare-standalone.mjs
 !/scripts/audit-subject-catalog-consistency.mjs
 !/scripts/reconcile_attendance_oct28.mjs
@@ -118,5 +120,43 @@ artifacts/**/*.mp4
 artifacts/**/*.mp3
 artifacts/**/scene*.png
 
+# Student Data, PII Exports & Database Dumps (MUST NEVER BE COMMITTED)
+src/lib/data/reconciled-students-*.json
+src/lib/data/*students*.json
+src/lib/data/*admission*.json
+src/lib/data/*reconcil*.json
+src/lib/data/*.csv
+src/lib/data/*.xlsx
+src/lib/data/*.xls
+src/lib/data/*.sql
+2024-25 BATCH.csv
+*BATCH*.csv
+*EAPCET*.csv
+*EAPCET*.xlsx
+*RECONCILIATION*.xlsx
+*RECONCILIATION*.csv
+*RECONCILIATION*.json
+Book1.xlsx
+~$*.xlsx
+~$*.xls
+college_db*.sql
+*_students.sql
+*.sql.bak
+*.dump
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.backup
+/exports/
+/private-exports/
+/reports/
+/tmp-exports/
+scratch*.js
+scratch*.cjs
+scratch*.mjs
+scratch*.py
+temp_*.js
+.env.*.local
 
 .next_trash_*

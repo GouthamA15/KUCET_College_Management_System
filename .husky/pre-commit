@@ -1,2 +1,14 @@
 #!/bin/sh
+set -e
+
+echo "[pre-commit] Running student data & secret security scan on staged files..."
+node scripts/security/scan-student-data.mjs --staged --check-gitignore
+
+if command -v gitleaks >/dev/null 2>&1; then
+  echo "[pre-commit] Running Gitleaks staged scan (redacted)..."
+  gitleaks protect --staged --redact=100 --no-banner --config .gitleaks.toml
+else
+  echo "[pre-commit] Note: gitleaks binary not found in PATH; relying on Node staged scanner locally (Gitleaks runs mandatorily in CI)."
+fi
+
 npx lint-staged

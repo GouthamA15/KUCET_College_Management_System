@@ -1,0 +1,63 @@
+name: Student Data & Secret Security Gate
+
+on:
+  push:
+    branches: [ "main", "master", "testvanilla" ]
+  pull_request:
+    branches: [ "main", "master", "testvanilla" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: student-data-security-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  student-data-and-secret-scan:
+    name: Student PII & Secret Scan (Redacted)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+
+      - name: Verify .gitignore & Scan Entire Tracked Repository
+        run: node scripts/security/scan-student-data.mjs --all
+
+      - name: Scan Changed Files in Push/PR
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            node scripts/security/scan-student-data.mjs --diff "${{ github.event.pull_request.base.sha }}..${{ github.sha }}"
+          elif git cat-file -e "${{ github.event.before }}^{commit}" 2>/dev/null; then
+            node scripts/security/scan-student-data.mjs --diff "${{ github.event.before }}..${{ github.sha }}"
+          else
+            echo "Previous commit is unreachable (force-push history rewrite); full --all scan already verified all files."
+          fi
+
+      - name: Install Gitleaks (Pinned v8.30.1 with SHA-256 Verification)
+        run: |
+          curl -sSL -o /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl -sSL -o /tmp/gitleaks_checksums.txt "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt"
+          (cd /tmp && grep "gitleaks_8.30.1_linux_x64.tar.gz" gitleaks_checksums.txt | sed 's/gitleaks_8.30.1_linux_x64.tar.gz/gitleaks.tar.gz/' | sha256sum -c -)
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install -m 755 /tmp/gitleaks /usr/local/bin/gitleaks
+          rm -f /tmp/gitleaks /tmp/gitleaks.tar.gz /tmp/gitleaks_checksums.txt
+
+      - name: Run Gitleaks Working-Tree Scan (Redacted, No Artifact Upload)
+        run: |
+          gitleaks dir --redact=100 --no-banner --config .gitleaks.toml .
+
+      - name: Run Gitleaks Git History Scan (Redacted, No Artifact Upload)
+        run: |
+          gitleaks git --redact=100 --no-banner --config .gitleaks.toml .

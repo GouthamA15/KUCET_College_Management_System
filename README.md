@@ -273,3 +273,11 @@ This project prioritizes:
 * Institutional reliability over flashy UI
 
 The goal is to build a system capable of serving thousands of students and staff in a real academic environment.
+
+---
+
+# 🔒 Security & Student Data Protection
+
+* **Security Policy:** See [SECURITY.md](./SECURITY.md) for mandatory rules prohibiting student PII, exports, database dumps, and credentials in Git.
+* **Incident Remediation Record:** See [docs/security/STUDENT_DATA_EXPOSURE_REMEDIATION.md](./docs/security/STUDENT_DATA_EXPOSURE_REMEDIATION.md).
+* **Developer Pre-Commit Setup:** Run `npm install` (activates `.husky/pre-commit`) and run `npm run security:scan` before pushing changes. Never commit data exports under `src/lib/data/`, `.env*` secrets, or raw SQL dumps.

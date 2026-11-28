@@ -26,6 +26,8 @@
     "test:syllabus": "RUN_SYLLABUS_INTEGRITY=true vitest run tests/unit/syllabus-integrity.test.js",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "security:scan": "node scripts/security/scan-student-data.mjs --all",
+    "security:scan:staged": "node scripts/security/scan-student-data.mjs --staged --check-gitignore",
     "prepare": "node -e \"if (process.env.NODE_ENV !== 'production') { try { require('child_process').execSync('husky', {stdio: 'inherit'}) } catch (e) {} }\""
   },
   "dependencies": {
