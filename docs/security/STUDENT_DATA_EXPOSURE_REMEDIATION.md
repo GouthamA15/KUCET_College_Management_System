@@ -120,7 +120,7 @@ Because GitHub maintains internal Git object caches, pull request virtual refs (
 - **Releases & GitHub Pages:** `0` releases; GitHub Pages returned `404 Not Found` (not enabled).
 - **Forks:** `0` public forks on GitHub.
 - **Git LFS:** Not configured / `0` LFS objects.
-- **Residual Automated Branches (`admin` action needed):** `origin/copilot/fix-build-and-verify-job` (`8c604c2733e0d86d94e3fc4d9cb28f1eed8e05fa`) and `origin/copilot/fix-failing-github-actions-job` (`2203d555ac10a749e4b895608caa04bb96dfdff3`) descend from pre-rewrite Jan–Feb 2026 history and require deletion by a repository owner (`GouthamA15`) or PR cleanup before GitHub server GC.
+- **Stale PR Branches Purged from Remote:** Both closed, unmerged legacy Copilot branches — `copilot/fix-build-and-verify-job` (PR `#67`, closed June 18, 2026) and `copilot/fix-failing-github-actions-job` (PR `#68`, closed August 4, 2026) — still referenced pre-rewrite Jan–Feb 2026 commits and were **deleted from `origin`** via `git push origin --delete`, leaving only cleaned `main` and `testvanilla` branches on GitHub (`0` tags, `0` other branches).
 
 ### Ready-to-Submit GitHub Support Request Template
 
@@ -174,7 +174,7 @@ Pre/Post Rewrite Branch Mapping:
 Affected Pull Requests: 137 total closed PRs (14 created since 2026-10-22)
 Git LFS Used: No (0 LFS objects)
 
-Before GC runs, the repository owner will also delete any remaining unpurged Copilot branches (copilot/fix-build-and-verify-job, copilot/fix-failing-github-actions-job) so no refs retain ancestor commits of 66f71002c572cd6c6d68ae891186e88378eb0dd3.
+All unpurged remote feature/Copilot branches (`copilot/fix-build-and-verify-job`, `copilot/fix-failing-github-actions-job`) have already been deleted from origin so only rewritten `main` and `testvanilla` branches remain reachable.
 ```
 
 ---
@@ -183,14 +183,13 @@ Before GC runs, the repository owner will also delete any remaining unpurged Cop
 
 Because the push credential used during automated remediation (`Sannith-Hack`) holds `push: true` and `admin: false` permissions, the repository owner (`GouthamA15`) must complete these repository-admin tasks:
 
-1. **Delete Legacy Pre-Rewrite Branches:** Remove `copilot/fix-build-and-verify-job` (`8c604c27`) and `copilot/fix-failing-github-actions-job` (`2203d555`) via GitHub UI -> **Branches** so no remote branch references old commits prior to GitHub Support GC.
-2. **Submit GitHub Support Sensitive-Data Removal Ticket:** Use the template in Section 5 above and purge legacy Actions artifacts older than `2026-11-28` if desired under **Actions -> Caches / Artifacts**.
-3. **Enable Repository Secret Scanning & Push Protection:** Go to **Settings -> Code security -> Secret scanning** and enable **Secret scanning** and **Push protection**.
-4. **Enforce Branch Protection / Rulesets on `main` and `testvanilla`:**
+1. **Submit GitHub Support Sensitive-Data Removal Ticket:** Use the template in Section 5 above and purge legacy Actions artifacts older than `2026-11-28` if desired under **Actions -> Caches / Artifacts**.
+2. **Enable Repository Secret Scanning & Push Protection:** Go to **Settings -> Code security -> Secret scanning** and enable **Secret scanning** and **Push protection**.
+3. **Enforce Branch Protection / Rulesets on `main` and `testvanilla`:**
    - Enable **Require status checks to pass before merging** and mark `Student PII & Secret Scan (Redacted)` (`.github/workflows/student-data-security.yml`), `Student Data & Secret Security Gate` (`ci.yml`), and `build-and-test` as required checks.
    - Disallow force-pushes and branch deletions once post-remediation migration completes.
-5. **Consider Making the Repository Private:** KUCET CMS is an institutional production system; switching visibility to **Private** adds defense-in-depth alongside code/data gates.
-6. **Mandatory Credential Rotation:** Rotate all credentials previously present in historical `.env.local` (`66f71002`/`97918f62`), `scratch_alter_fks.js` (`815c4263`), and `scratch_dump.js` (`815c4263`), specifically:
+4. **Consider Making the Repository Private:** KUCET CMS is an institutional production system; switching visibility to **Private** adds defense-in-depth alongside code/data gates.
+5. **Mandatory Credential Rotation:** Rotate all credentials previously present in historical `.env.local` (`66f71002`/`97918f62`), `scratch_alter_fks.js` (`815c4263`), and `scratch_dump.js` (`815c4263`), specifically:
    - TiDB Cloud SQL database user password (`DB_PASSWORD` / `DATABASE_URL`).
    - Any reused `JWT_SECRET`, `CERTIFICATE_SECRET`, `ENCRYPTION_KEY`, Brevo SMTP/API keys, or Cloudinary API secrets that overlapped with January–August 2026 local `.env*` files.
 
@@ -245,6 +244,6 @@ npm run security:scan
 
 - **Mirror Recovery Backup (`repo-mirror.git` & `repo-all-refs.bundle`):** `git fsck --full` and `git bundle verify` passed prior to rewrite.
 - **History Rewrite Purge Check (`test-clean.git`):** `0` occurrences of all 10 excluded file paths across all commits and objects (`25,151` path-referenced objects scanned); `0` leaked student phone hits in committed blobs.
-- **Scanner & Gitleaks Checks:** `node scripts/security/scan-student-data.mjs --all` passed (`1,415` files, `0` violations); `gitleaks git --redact=100 --config .gitleaks.toml .` scanned `1,689` commits (`no leaks found`); CI-simulated `gitleaks dir --redact=100` (`no leaks found`).
+- **Scanner & Gitleaks Checks:** `node scripts/security/scan-student-data.mjs --all` passed (`1,420` files, `0` violations); `gitleaks git --redact=100 --config .gitleaks.toml .` scanned `1,689`+ commits (`no leaks found`); CI-simulated `gitleaks dir --redact=100` (`no leaks found`).
 - **Pre-Commit Hook Negative Test:** Verified `.husky/pre-commit` blocks staged synthetic JSON matching `src/lib/data/reconciled-students-*.json` and PII keys with non-zero exit code and zero PII printed to terminal output.
 - **Application Quality & Test Suite:** `npm run lint` passed (0 errors), `npm run db:check` passed, and `npm run test:unit` passed **223 / 223 test files (2,385 / 2,385 tests)**.
