@@ -1,0 +1,101 @@
+title = "KUCET CMS Student Data & Secret Prevention Configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "kucet-student-pii-json-record"
+description = "Detects structured student PII JSON records containing name paired with phone, father name, address, or Aadhaar"
+regex = '''"(?:studentName|admissionFormName|fullName)"\s*:\s*"[^"]{3,}"[\s\S]{0,600}"(?:studentPhone|fatherName|studentAddress|correspondenceAddress|aadhaar(?:No|Number)?)"\s*:\s*"[^"]{3,}"'''
+keywords = ["studentName", "admissionFormName", "studentPhone", "studentAddress"]
+[rules.allowlist]
+regexTarget = "match"
+regexes = [
+  '''"studentName"\s*:\s*"(?:SYNTHETIC|TEST|MOCK|SAMPLE|KAVYA REDDY|SURESH KUMAR|ANANYA D|RAM|GOUTHAM RAO)''',
+  '''"studentPhone"\s*:\s*"(?:9000000\d{3}|987654321\d|9999999\d{3}|0{10})"''',
+]
+paths = [
+  '''^tests/''',
+  '''^DOCUMENTATION/''',
+]
+
+[[rules]]
+id = "kucet-student-phone-json-field"
+description = "Detects non-synthetic Indian mobile numbers inside studentPhone or mobile JSON fields"
+regex = '''"(?:studentPhone|parentPhone|guardianPhone|mobile)"\s*:\s*"(?:\+91[\s-]?)?([6-9]\d{9})"'''
+keywords = ["studentPhone", "parentPhone", "guardianPhone", "mobile"]
+[rules.allowlist]
+regexTarget = "match"
+regexes = [
+  '''9000000\d{3}''',
+  '''987654321\d''',
+  '''9999999\d{3}''',
+  '''8888888\d{3}''',
+  '''7777777\d{3}''',
+  '''912345678\d''',
+]
+
+[[rules]]
+id = "kucet-sql-student-data-dump"
+description = "Detects SQL INSERT statements containing literal student, staff, or payment records"
+regex = '''(?i)INSERT\s+INTO\s+`?(?:students|student_personal_details|student_admission_drafts|student_academic_background|cse_2023_students|clerks|staff_accounts|fee_payments|scholarship|scholarship_legacy)`?\s+(?:\([^)]+\)\s+)?VALUES\s*\(\s*(?:[0-9]|'|")'''
+keywords = ["INSERT INTO"]
+[rules.allowlist]
+paths = [
+  '''^src/''',
+  '''^tests/''',
+  '''^DOCUMENTATION/''',
+]
+
+[[rules]]
+id = "kucet-student-roll-phone-export"
+description = "Detects KUCET roll numbers paired near Indian mobile numbers in data exports"
+regex = '''\b\d{2}567[A-Za-z]?\d{2,4}[A-Za-z]?\b[^\n]{0,200}\b[6-9]\d{9}\b'''
+keywords = ["567"]
+[rules.allowlist]
+paths = [
+  '''^tests/''',
+  '''^src/''',
+  '''^DOCUMENTATION/''',
+]
+
+[[rules]]
+id = "kucet-db-connection-uri-with-password"
+description = "Detects MySQL/TiDB/PostgreSQL/Redis URIs containing non-placeholder credentials"
+regex = '''(?i)(?:mysql|postgres(?:ql)?|redis|mongodb(?:\+srv)?)://[A-Za-z0-9._%-]{1,64}:[^@\s'"]{6,128}@[A-Za-z0-9.-]+'''
+keywords = ["://"]
+[rules.allowlist]
+regexTarget = "match"
+regexes = [
+  '''@(?:localhost|127\.0\.0\.1|redis|db|example\.com|dummy|your_host|placeholder|mock|test)(?:[:/\s'"]|$)''',
+]
+paths = [
+  '''^\.env\.example$''',
+  '''^DEPLOYMENT_PACKAGE/\.env\.production\.template$''',
+  '''^tests/''',
+  '''^DOCUMENTATION/''',
+]
+
+[allowlist]
+description = "Verified non-secret placeholders, lockfiles, and Drizzle schema metadata"
+paths = [
+  '''^package-lock\.json$''',
+  '''^drizzle/meta/.*\.json$''',
+  '''^\.env\.example$''',
+  '''^DEPLOYMENT_PACKAGE/\.env\.production\.template$''',
+]
+regexTarget = "line"
+regexes = [
+  '''temporary_secret_at_least_32_chars_long''',
+  '''0123456789abcdef0123456789abcdef''',
+  '''12345678901234567890123456789012''',
+  '''dummy_[a-zA-Z0-9_]+''',
+  '''key:\s*['"]principal/signature''',
+  '''BREVO_SENDER_NAME_''',
+  '''eventKey:\s*['"]milestone_''',
+  '''event_key:\s*['"]milestone_''',
+  '''\?token=e3b0c44298fc1c149afbf4c8996fb924''',
+  '''jwtSecret\s*=\s*['"]temporary_secret''',
+  '''ENCRYPTION_KEY:\s*['"]0123456789abcdef''',
+  '''key-[a-z]{2,12}-12345''',
+]
