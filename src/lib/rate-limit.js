@@ -8,6 +8,18 @@ import crypto from 'crypto';
 
 // ── Singleton Redis + Ratelimit instances (initialized once at module load) ──────────────
 let _redisClient = null;
+let _ioRedisClient = null;
+let _ioRedisUrl = null;
+let _ioRedisCooldownUntil = 0;
+const IOREDIS_COOLDOWN_MS = 30_000;
+
+const TCP_RATE_LIMIT_LUA = `
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return current
+`;
 
 function _getRedisClient() {
   if (_redisClient) return _redisClient;
@@ -29,6 +41,30 @@ function _getRatelimit(limit, windowSeconds) {
     analytics: true,
     prefix: '@upstash/ratelimit/kucet',
   });
+}
+
+async function _getTcpRedisClient() {
+  const redisUrl = process.env.REDIS_URL;
+  if (!redisUrl) return null;
+  if (Date.now() < _ioRedisCooldownUntil) return null;
+
+  if (_ioRedisClient && _ioRedisUrl === redisUrl) {
+    return _ioRedisClient;
+  }
+
+  const { default: IoRedis } = await import('ioredis');
+  const client = new IoRedis(redisUrl, {
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+    connectTimeout: 400,
+    retryStrategy: () => null,
+  });
+  client.on('error', () => {
+    // Prevent unhandled ioredis socket errors; failure handled per call
+  });
+  _ioRedisClient = client;
+  _ioRedisUrl = redisUrl;
+  return _ioRedisClient;
 }
 
 // ── Process-level Bounded In-Memory Fallback Cache (Per-Process) ─────────────────────────
@@ -110,14 +146,36 @@ function isDuplicateKeyError(err) {
 export async function checkRateLimit(key, limit, windowSeconds, options = {}) {
   const failClosed = Boolean(options?.failClosed);
 
-  // 1. Try Upstash Redis first (Distributed & High Performance)
+  // 1. Try Upstash Redis first (Distributed REST - if configured)
   const rl = _getRatelimit(limit, windowSeconds);
   if (rl) {
     try {
       const { success, remaining } = await rl.limit(key);
       return { success, remaining, backend: 'redis' };
     } catch (redisError) {
-      logger.error({ err: redisError?.message }, '[RATE_LIMIT_REDIS_FAILURE] Falling back to MySQL');
+      logger.error({ err: redisError?.message }, '[RATE_LIMIT_REDIS_FAILURE] Falling back to next tier');
+    }
+  }
+
+  // 1b. Try Self-Hosted TCP Redis (VPS Docker REDIS_URL via ioredis)
+  if (process.env.REDIS_URL) {
+    try {
+      const tcpRedis = await _getTcpRedisClient();
+      if (tcpRedis) {
+        const windowMs = Math.max(1000, Math.round(windowSeconds * 1000));
+        const namespacedKey = `@kucet/ratelimit:${key}`;
+        const count = Number(await tcpRedis.eval(TCP_RATE_LIMIT_LUA, 1, namespacedKey, String(windowMs)));
+        if (Number.isFinite(count) && count > 0) {
+          return {
+            success: count <= limit,
+            remaining: Math.max(0, limit - count),
+            backend: 'redis-tcp',
+          };
+        }
+      }
+    } catch (tcpErr) {
+      _ioRedisCooldownUntil = Date.now() + IOREDIS_COOLDOWN_MS;
+      logger.error({ err: tcpErr?.message }, '[RATE_LIMIT_TCP_REDIS_FAILURE] Falling back to MySQL');
     }
   }
 
@@ -126,12 +184,16 @@ export async function checkRateLimit(key, limit, windowSeconds, options = {}) {
   try {
     const now = new Date();
 
-    // Occasional cleanup (10% chance)
+    // Occasional cleanup (10% chance) — isolated so cleanup errors never trigger dbFailed
     if (Math.random() < 0.1 && db?.delete) {
-      db.delete(rateLimits)
-        .where(lt(rateLimits.expire_at, now))
-        .execute()
-        .catch((e) => logger.error({ err: e?.message }, '[RATE_LIMIT_CLEANUP_ERROR]'));
+      try {
+        const cleanupPromise = db.delete(rateLimits)?.where?.(lt(rateLimits.expire_at, now))?.execute?.();
+        if (cleanupPromise && typeof cleanupPromise.catch === 'function') {
+          cleanupPromise.catch((e) => logger.error({ err: e?.message }, '[RATE_LIMIT_CLEANUP_ERROR]'));
+        }
+      } catch {
+        // Ignore non-critical cleanup errors
+      }
     }
 
     if (db?.query?.rateLimits) {
@@ -242,4 +304,10 @@ export const _testInternals = {
   clearMemoryCache: () => _memoryCache.clear(),
   seedMemoryEntry: (key, count, expireAt) => _memoryCache.set(key, { count, expireAt }),
   checkMemoryRateLimit: _checkMemoryRateLimit,
+  resetClients: () => {
+    _redisClient = null;
+    _ioRedisClient = null;
+    _ioRedisUrl = null;
+    _ioRedisCooldownUntil = 0;
+  },
 };

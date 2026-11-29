@@ -1,7 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkRateLimit, _testInternals } from '@/lib/rate-limit';
 
-const mockRedisLimit = vi.fn();
+const { mockRedisLimit, mockIoRedisEval } = vi.hoisted(() => ({
+  mockRedisLimit: vi.fn(),
+  mockIoRedisEval: vi.fn(),
+}));
+
+vi.mock('ioredis', () => ({
+  default: vi.fn(function () {
+    return {
+      eval: mockIoRedisEval,
+      on: vi.fn(),
+    };
+  }),
+}));
 
 vi.mock('@upstash/redis', () => ({
   Redis: vi.fn(function () { return {}; }),
@@ -40,8 +52,10 @@ describe('SEC-03: Robust 3-Tier Rate Limiter & Fail-Closed Protection Suite', ()
   beforeEach(() => {
     vi.clearAllMocks();
     _testInternals.clearMemoryCache();
+    _testInternals.resetClients();
     delete process.env.UPSTASH_REDIS_REST_URL;
     delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    delete process.env.REDIS_URL;
     delete process.env.RATE_LIMIT_MULTI_INSTANCE;
   });
 
@@ -160,5 +174,25 @@ describe('SEC-03: Robust 3-Tier Rate Limiter & Fail-Closed Protection Suite', ()
 
     const res2 = await checkRateLimit(testKey, 1, 0.01, { failClosed: true });
     expect(res2.success).toBe(true);
+  });
+
+  it('8. Self-Hosted TCP Redis (REDIS_URL): uses Docker/VPS Redis Tier 1b and falls back cleanly on error', async () => {
+    process.env.REDIS_URL = 'redis://redis:6379';
+    mockIoRedisEval.mockResolvedValueOnce(1).mockResolvedValueOnce(4);
+
+    const allowed = await checkRateLimit('vps-login-key', 3, 900, { failClosed: true });
+    expect(allowed).toEqual({ success: true, remaining: 2, backend: 'redis-tcp' });
+
+    const blocked = await checkRateLimit('vps-login-key', 3, 900, { failClosed: true });
+    expect(blocked).toEqual({ success: false, remaining: 0, backend: 'redis-tcp' });
+
+    // If TCP Redis disconnects, fail over to MySQL Tier 2
+    mockIoRedisEval.mockRejectedValueOnce(new Error('ECONNREFUSED redis:6379'));
+    const { db } = await import('@/db');
+    db.query.rateLimits.findFirst.mockResolvedValueOnce(null);
+    db.insert.mockReturnValueOnce({ values: vi.fn().mockResolvedValueOnce({}) });
+
+    const failover = await checkRateLimit('vps-login-key-2', 3, 900, { failClosed: true });
+    expect(failover).toEqual({ success: true, remaining: 2, backend: 'mysql' });
   });
 });

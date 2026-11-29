@@ -23,6 +23,8 @@ services:
       - .env.production
     environment:
       - DB_BACKUP_PATH=/app/backups
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - RATE_LIMIT_MULTI_INSTANCE=${RATE_LIMIT_MULTI_INSTANCE:-false}
     volumes:
       # Persistent VPS Storage Root mounted to container storage path
       - /var/www/kucet-storage:/app/storage
