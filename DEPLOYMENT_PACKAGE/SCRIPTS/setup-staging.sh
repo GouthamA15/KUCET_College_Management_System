@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # =============================================================================
 # setup-staging.sh
-# Safe, idempotent isolated staging host preparation helper for KUCET CMS.
+# Safe, idempotent isolated staging host directory helper for KUCET CMS.
 #
 # Guardrails:
 #   - Refuses production DB names (kucet_cms), shared TiDB (college_db), and
 #     production storage/backup directories (/var/www/kucet-storage, /var/kucet-db-backup).
-#   - Requires explicit --confirm or --dry-run (never mutates volumes or runs prod migrations).
+#   - Verifies parent directories and rejects symlinks before mkdir/chown/chmod.
+#   - Sets UID/GID 1001:1001 (nextjs:nodejs) non-recursively on staging dirs only.
+#   - Requires explicit --dry-run or --confirm (never deletes volumes or runs prod migrations).
 #
 # Usage:
 #   bash DEPLOYMENT_PACKAGE/SCRIPTS/setup-staging.sh --dry-run
@@ -59,8 +61,8 @@ STORAGE_ROOT="${STAGING_STORAGE_ROOT:-/var/www/kucet-staging-storage}"
 BACKUP_ROOT="${DB_BACKUP_PATH:-/var/kucet-staging-db-backup}"
 
 # --- Strict Production & Shared Database Refusal Guards ---
-if [[ -z "$DB_DATABASE_VAL" || "$DB_DATABASE_VAL" == "kucet_cms" || "$DB_DATABASE_VAL" == "college_db" ]]; then
-  echo "CRITICAL REFUSAL: DB_DATABASE='$DB_DATABASE_VAL' is prohibited for staging (must not be kucet_cms or college_db)." >&2
+if [[ -z "$DB_DATABASE_VAL" || "$DB_DATABASE_VAL" != "kucet_cms_staging" ]]; then
+  echo "CRITICAL REFUSAL: DB_DATABASE='$DB_DATABASE_VAL' invalid; staging DB_DATABASE must be exactly 'kucet_cms_staging'." >&2
   exit 2
 fi
 
@@ -69,15 +71,37 @@ if [[ "$DB_HOST_VAL" == *"tidbcloud.com"* && "${ALLOW_STAGING_TIDB:-false}" != "
   exit 2
 fi
 
-if [[ "$STORAGE_ROOT" == "/var/www/kucet-storage" || "$STORAGE_ROOT" == "/var/www/kucet-storage/"* ]]; then
-  echo "CRITICAL REFUSAL: STAGING_STORAGE_ROOT ('$STORAGE_ROOT') overlaps production storage!" >&2
-  exit 2
-fi
+check_safe_staging_path() {
+  local p="$1"
+  local label="$2"
+  local parent
+  parent="$(dirname "$p")"
 
-if [[ "$BACKUP_ROOT" == "/var/kucet-db-backup" || "$BACKUP_ROOT" == "/kucet-db-backup" ]]; then
-  echo "CRITICAL REFUSAL: DB_BACKUP_PATH ('$BACKUP_ROOT') overlaps production backups!" >&2
-  exit 2
-fi
+  if [[ "$p" == "/var/www/kucet-storage" || "$p" == "/var/www/kucet-storage/"* || "$p" == "/var/kucet-db-backup" || "$p" == "/var/kucet-db-backup/"* || "$p" == "/kucet-db-backup" ]]; then
+    echo "CRITICAL REFUSAL: $label ('$p') overlaps production directory!" >&2
+    exit 2
+  fi
+
+  if [[ -L "$p" || -L "$parent" ]]; then
+    echo "CRITICAL REFUSAL: Symlink detected on $label ('$p') or its parent ('$parent')!" >&2
+    exit 2
+  fi
+
+  if [[ -d "$parent" ]]; then
+    local resolved_parent
+    resolved_parent="$(readlink -f "$parent")"
+    if [[ "$resolved_parent" == "/var/www/kucet-storage"* || "$resolved_parent" == "/var/kucet-db-backup"* || "$resolved_parent" == "/kucet-db-backup"* ]]; then
+      echo "CRITICAL REFUSAL: Parent path resolves inside production directory ($resolved_parent)!" >&2
+      exit 2
+    fi
+  elif [[ "$MODE" == "confirm" ]]; then
+    echo "INFO: Parent directory '$parent' does not exist yet; creating parent cleanly."
+    mkdir -p "$parent"
+  fi
+}
+
+check_safe_staging_path "$STORAGE_ROOT" "STAGING_STORAGE_ROOT"
+check_safe_staging_path "$BACKUP_ROOT" "DB_BACKUP_PATH"
 
 if grep -qE "replace_with_|00000000000000000000000000000000" "$STAGING_ENV_FILE"; then
   echo "WARNING: Placeholder secrets detected in $STAGING_ENV_FILE. Replace before starting containers." >&2
@@ -107,16 +131,22 @@ echo "  Storage Root  : $STORAGE_ROOT"
 echo "  Backup Root   : $BACKUP_ROOT"
 
 if [[ "$MODE" == "dry-run" ]]; then
-  echo "[DRY-RUN] No directories or containers modified."
+  echo "[DRY-RUN] Parent/symlink/path checks passed. No directories or containers modified."
   exit 0
 fi
 
 mkdir -p "$STORAGE_ROOT" "$BACKUP_ROOT"
-chmod 755 "$STORAGE_ROOT" "$BACKUP_ROOT"
+chmod 755 "$STORAGE_ROOT"
+chmod 750 "$BACKUP_ROOT"
+# Set ownership non-recursively on staging roots (UID/GID 1001 matches Dockerfile nextjs:nodejs)
 chown 1001:1001 "$STORAGE_ROOT" "$BACKUP_ROOT" 2>/dev/null || sudo chown 1001:1001 "$STORAGE_ROOT" "$BACKUP_ROOT" 2>/dev/null || true
 
 for rel in "${UPLOAD_DIRS[@]}"; do
   target="$STORAGE_ROOT/$rel"
+  if [[ -L "$target" ]]; then
+    echo "CRITICAL REFUSAL: Symlink detected at upload target '$target'!" >&2
+    exit 2
+  fi
   mkdir -p "$target"
   chown 1001:1001 "$target" 2>/dev/null || sudo chown 1001:1001 "$target" 2>/dev/null || true
   if [[ "$rel" == "kucet/institution" ]]; then
@@ -126,4 +156,4 @@ for rel in "${UPLOAD_DIRS[@]}"; do
   fi
 done
 
-echo "[setup-staging] Isolated staging directories initialized (no volumes deleted, no migrations executed)."
+echo "[setup-staging] Isolated staging directories initialized (no volumes deleted, no production dirs modified)."

@@ -11,11 +11,12 @@
 | Component | Lifecycle Status | Details & Evidence |
 |---|---|---|
 | `.env.staging.example` | **PREPARED & VERIFIED (Static)** | Placeholder-only staging template created; `.env.staging` added to `.gitignore` |
-| `DEPLOYMENT_PACKAGE/docker-compose.staging.yml` | **PREPARED & VERIFIED (YAML/Config)** | Isolated Compose project `kucet_cms_staging`, bridge `kucet_cms_staging_net`, separate volumes & loopback ports (`3100`, `4100`, `8080`, `3307`, `6380`) |
+| `DEPLOYMENT_PACKAGE/docker-compose.staging.yml` | **PREPARED & VERIFIED (YAML/Config)** | Isolated Compose project `kucet_cms_staging`, `${STAGING_ENV_FILE:-../.env.staging}` `env_file`, bridge `kucet_cms_staging_net`, separate volumes & loopback ports (`3100`, `4100`, `8080`, `3307`, `6380`) verified via `docker compose config` |
 | `DEPLOYMENT_PACKAGE/nginx/nginx.staging.conf` | **PREPARED** | Upstream DNS points solely to `kucet-cms-staging-app:3000` & `kucet-cms-staging-realtime:4000` |
-| `DEPLOYMENT_PACKAGE/SCRIPTS/setup-staging.sh` | **PREPARED & VERIFIED (Dry-Run/Refusal)** | `bash -n` OK; refuses `kucet_cms`, `college_db`, unconfirmed `tidbcloud.com`, prod storage/backup paths; `--dry-run` & `/tmp` `--confirm` verified |
+| `DEPLOYMENT_PACKAGE/SCRIPTS/setup-staging.sh` | **PREPARED & VERIFIED (Dry-Run/Refusal)** | `bash -n` OK; symlink & parent path traversal checks added (`readlink -f`, `-L`); refuses `kucet_cms`, `college_db`, unconfirmed `tidbcloud.com`, prod storage/backup paths |
+| `DEPLOYMENT_PACKAGE/SCRIPTS/backup-staging-db.sh` | **PREPARED & VERIFIED (Dry-Run/Refusal)** | `bash -n` OK; refuses non-`kucet_cms_staging` DB, non-`/var/kucet-staging-db-backup` path, and symlinks; streams `DB_ROOT_PASSWORD` over stdin into container `mktemp` `0600` `--defaults-extra-file` + SHA-256 |
 | `DEPLOYMENT_PACKAGE/SCRIPTS/staging-health-check.sh` | **PREPARED & VERIFIED (Syntax)** | `bash -n` OK; targets exclusively `kucet-cms-staging-*`, `127.0.0.1:8080`, `127.0.0.1:4100` |
-| Staging Database, Redis, Storage & Containers | **NOT PROVISIONED / NOT VERIFIED** | Docker daemon is inactive (`unix:///var/run/docker.sock` missing) and staging host directories/credentials do not yet exist |
+| HP Pro Tower Host Inspection & Live Containers | **BLOCKED / NOT TESTED** | HP host (`kucet-dev-hp-pro-tower-280-g9-pci-desktop-pc`) offline on Tailscale (`ssh` exit `255`); live container boot & hardware check deferred until reachable |
 
 ---
 
@@ -74,11 +75,12 @@ Copy `.env.staging.example` to `.env.staging` (`chmod 600 .env.staging`, gitigno
 1. **Compatible Engine:** MySQL `8.0` (`db-staging`) and/or isolated TiDB Cloud Serverless staging branch (`minVersion: TLSv1.2`, `rejectUnauthorized: true`, `DB_SSL=true`).
 2. **Pre-Migration Backup:**
    ```bash
-   docker exec kucet-cms-staging-db mysqldump -u root -p"$DB_ROOT_PASSWORD" --single-transaction --routines --triggers kucet_cms_staging > /var/kucet-staging-db-backup/pre_0040_$(date +%Y%m%d_%H%M%S).sql
+   bash DEPLOYMENT_PACKAGE/SCRIPTS/backup-staging-db.sh
    ```
+   *(Loads `.env.staging`, enforces `DB_DATABASE=kucet_cms_staging`, writes `0600` `.sql` + `.sha256` into `/var/kucet-staging-db-backup`, and passes root credentials via stdin `mktemp` `--defaults-extra-file` without exposing secrets in process arguments.)*
 3. **Migration Execution (`0040`):**
-   - For MySQL container on port `3307`: `MIGRATE_TARGET=staging MIGRATE_HOST=127.0.0.1 DB_PORT=3307 npx tsx src/db/migrate.js`
-   - For isolated TiDB staging cluster: `MIGRATE_TARGET=staging ALLOW_STAGING_TIDB=true npm run db:migrate:staging`
+   - For MySQL container on port `3307`: `env -u DATABASE_URL MIGRATE_TARGET=staging MIGRATE_HOST=127.0.0.1 DB_PORT=3307 npm run db:migrate:staging`
+   - For isolated TiDB staging cluster: `env -u DATABASE_URL MIGRATE_TARGET=staging ALLOW_STAGING_TIDB=true npm run db:migrate:staging`
 4. **Restore Drill:** Stop `app-staging`, restore dump (`mysql ... kucet_cms_staging < backup.sql`), re-verify row counts.
 5. **Data Isolation Rule:** Seed only synthetic/anonymized records; **never** export or copy production student PII into staging.
 
@@ -113,7 +115,8 @@ bash DEPLOYMENT_PACKAGE/SCRIPTS/setup-staging.sh --confirm
 docker compose -p kucet_cms_staging -f DEPLOYMENT_PACKAGE/docker-compose.staging.yml --env-file .env.staging up -d db-staging redis-staging
 
 # 4. Run Drizzle migrations (including 0040_proxy_attendance_review.sql) after pre-migration backup
-MIGRATE_TARGET=staging MIGRATE_HOST=127.0.0.1 DB_PORT=3307 npm run db:migrate:staging
+bash DEPLOYMENT_PACKAGE/SCRIPTS/backup-staging-db.sh
+env -u DATABASE_URL MIGRATE_TARGET=staging MIGRATE_HOST=127.0.0.1 DB_PORT=3307 npm run db:migrate:staging
 
 # 5. Build and start full staging stack
 docker compose -p kucet_cms_staging -f DEPLOYMENT_PACKAGE/docker-compose.staging.yml --env-file .env.staging up -d --build
@@ -130,6 +133,51 @@ PLAYWRIGHT_BASE_URL=http://127.0.0.1:8080 npx playwright test
 
 - **Estimated Host Footprint (co-located or dedicated staging VM):** `2 vCPU`, `4 GB RAM` (peak during `docker compose build`), `15 GB` disk (`/var/www/kucet-staging-storage`, Docker images, and staging backups).
 - **Owner Decisions Needed:**
-  1. Confirm hosting target (isolated staging VM vs loopback staging on VPS).
+  1. Confirm hosting target (isolated staging VM vs loopback staging on VPS) -> **Resolved:** Self-hosted HP Pro Tower with isolated Docker MySQL 8.0 (`kucet_cms_staging`), dedicated Redis 7 (`redis-staging`), `/var/www/kucet-staging-storage`, and `/var/kucet-staging-db-backup`.
   2. Supply staging `.env.staging` secrets and decide whether to include an isolated TiDB Cloud Serverless staging branch (`ALLOW_STAGING_TIDB=true`) for actual TiDB Raft/MVCC concurrency verification.
   3. Provide dedicated staging Cloudinary folder/cloud credentials (or use `STORAGE_PROVIDER=local` exclusively in staging).
+
+---
+
+## 9. HP Pro Tower — MySQL Staging Readiness
+
+### Readiness Summary by Classification
+
+| Area | Classification | Evidence / Reason |
+|---|---|---|
+| HP Pro Tower SSH / Host Inspection | **BLOCKED** | `tailscale status` reported both workstation (`omarchy`) and HP host (`kucet-dev-hp-pro-tower-280-g9-pci-desktop-pc`) `offline`; `ssh -o ConnectTimeout=6 -o BatchMode=yes kucet-dev-hp-pro-tower-280-g9-pci-desktop-pc ...` timed out (`exit 255`). |
+| HP Host CPU / RAM / Disk / Live Ports / Existing Containers | **NOT TESTED** | Unverified until Tailscale / SSH tunnel to HP Pro Tower is online. |
+| Compose Stack (`DEPLOYMENT_PACKAGE/docker-compose.staging.yml`) | **VERIFIED** | `STAGING_ENV_FILE="$PWD/.env.staging.example" docker compose -p kucet_cms_staging -f DEPLOYMENT_PACKAGE/docker-compose.staging.yml --env-file .env.staging.example config` resolved cleanly (`kucet_cms_staging`, `kucet_cms_staging_net`, `kucet_cms_staging_db_data`, `kucet_cms_staging_redis_data`, `127.0.0.1` ports `3100`/`3307`/`4100`/`6380`/`8080`). |
+| Realtime Health Endpoint (`socket-server.js` <-> Compose/Scripts) | **VERIFIED** | `DEPLOYMENT_PACKAGE/CONFIGS/socket-server.js` serves `/health` on port `4000`, matching Compose healthcheck (`http://127.0.0.1:4000/health`) and `staging-health-check.sh` (`http://127.0.0.1:4100/health`). |
+| Migration Target Isolation (`src/db/migrate-config.js`) | **VERIFIED** | Tested offline in isolated temp dir with `.env.staging`: `loadMigrationEnv({ migrateTarget: 'staging' })` + `resolveMigrationConfig` + `assertMigrationTarget` resolved `kucet_cms_staging` on `127.0.0.1:3307`, never `college_db` or `kucet_cms`. |
+| Staging Storage & Symlink Guardrails (`setup-staging.sh`) | **VERIFIED** | Syntax OK (`bash -n`); `--dry-run`, non-`kucet_cms_staging` refusal (`exit 2`), and symlink refusal (`-L` / `readlink -f`, `exit 2`) verified without modifying host directories. |
+| Staging Backup Automation (`backup-staging-db.sh`) | **VERIFIED** | Syntax OK (`bash -n`); `--dry-run`, `kucet_cms` refusal (`exit 2`), `/var/kucet-db-backup` refusal (`exit 2`), and symlink refusal (`exit 2`) verified; passes credentials via `stdin` `mktemp` `--defaults-extra-file` (`0600`). |
+| Live Staging Provisioning, Migration `0040`, Redis Failover, Playwright E2E | **NOT TESTED** | Intentionally deferred; no live containers, directories, backups, or databases created on HP Pro Tower or locally. |
+
+### Remaining Prerequisites Before Live Provisioning on HP Pro Tower
+
+1. Bring Tailscale online on both workstation and HP Pro Tower (`kucet-dev-hp-pro-tower-280-g9-pci-desktop-pc`) and collect read-only host baseline (`uname -a`, `lscpu`, `free -h`, `df -h`, `docker ps`, `ss -tlnp`).
+2. Confirm HP Pro Tower does not already bind `127.0.0.1:8080`, `3100`, `4100`, `3307`, or `6380`, and confirm zero path conflicts for `/var/www/kucet-staging-storage` and `/var/kucet-staging-db-backup`.
+3. Provision `.env.staging` on the HP Pro Tower (`chmod 600`) with freshly generated staging-only credentials (`openssl rand -hex 32` for secrets and `openssl rand -base64 24` for DB passwords).
+
+### Exact Authorized Provisioning Sequence (Run Only After HP Host Inspection & Authorization)
+
+```bash
+# Step 1: Prepare isolated .env.staging (replace all placeholders on HP host)
+cp .env.staging.example .env.staging && chmod 600 .env.staging
+
+# Step 2: Validate and initialize isolated staging directories (UID 1001, zero production overlap)
+bash DEPLOYMENT_PACKAGE/SCRIPTS/setup-staging.sh --dry-run
+bash DEPLOYMENT_PACKAGE/SCRIPTS/setup-staging.sh --confirm
+
+# Step 3: Start only isolated staging MySQL 8.0 and Redis 7 containers first
+docker compose -p kucet_cms_staging -f DEPLOYMENT_PACKAGE/docker-compose.staging.yml --env-file .env.staging up -d db-staging redis-staging
+
+# Step 4: Take pre-migration baseline backup & apply Drizzle migrations (including 0040)
+bash DEPLOYMENT_PACKAGE/SCRIPTS/backup-staging-db.sh
+env -u DATABASE_URL MIGRATE_TARGET=staging MIGRATE_HOST=127.0.0.1 DB_PORT=3307 npm run db:migrate:staging
+
+# Step 5: Build & boot full staging stack and run isolated health check
+docker compose -p kucet_cms_staging -f DEPLOYMENT_PACKAGE/docker-compose.staging.yml --env-file .env.staging up -d --build
+bash DEPLOYMENT_PACKAGE/SCRIPTS/staging-health-check.sh
+```

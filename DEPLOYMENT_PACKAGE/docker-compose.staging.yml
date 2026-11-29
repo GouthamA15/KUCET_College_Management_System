@@ -20,7 +20,7 @@ services:
       # Isolated loopback port (never collides with production 3000)
       - "127.0.0.1:3100:3000"
     env_file:
-      - ../.env.staging
+      - ${STAGING_ENV_FILE:-../.env.staging}
     environment:
       - NODE_ENV=production
       - DB_BACKUP_PATH=/app/backups
@@ -58,7 +58,7 @@ services:
       # Isolated loopback port (never collides with production 4000)
       - "127.0.0.1:4100:4000"
     env_file:
-      - ../.env.staging
+      - ${STAGING_ENV_FILE:-../.env.staging}
     environment:
       - REDIS_URL=redis://redis-staging:6379
       - SOCKET_PORT=4000
@@ -108,7 +108,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     env_file:
-      - ../.env.staging
+      - ${STAGING_ENV_FILE:-../.env.staging}
     environment:
       MYSQL_DATABASE: ${DB_DATABASE:-kucet_cms_staging}
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-replace_with_staging_root_password}
