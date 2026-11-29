@@ -1,0 +1,160 @@
+name: kucet_cms_staging
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  app-staging:
+    build:
+      context: ..
+      dockerfile: DEPLOYMENT_PACKAGE/Dockerfile
+    container_name: kucet-cms-staging-app
+    restart: unless-stopped
+    logging: *default-logging
+    expose:
+      - "3000"
+    ports:
+      # Isolated loopback port (never collides with production 3000)
+      - "127.0.0.1:3100:3000"
+    env_file:
+      - ../.env.staging
+    environment:
+      - NODE_ENV=production
+      - DB_BACKUP_PATH=/app/backups
+      - LOCAL_STORAGE_PATH=/app/storage
+      - REDIS_URL=${REDIS_URL:-redis://redis-staging:6379}
+      - RATE_LIMIT_MULTI_INSTANCE=${RATE_LIMIT_MULTI_INSTANCE:-false}
+    volumes:
+      # Isolated staging storage root and backup directory
+      - ${STAGING_STORAGE_ROOT:-/var/www/kucet-staging-storage}:/app/storage
+      - ${DB_BACKUP_PATH:-/var/kucet-staging-db-backup}:/app/backups
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:3000/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    depends_on:
+      db-staging:
+        condition: service_healthy
+      redis-staging:
+        condition: service_healthy
+    networks:
+      - cms-staging-network
+
+  realtime-staging:
+    build:
+      context: ..
+      dockerfile: DEPLOYMENT_PACKAGE/Dockerfile.realtime
+    container_name: kucet-cms-staging-realtime
+    restart: unless-stopped
+    logging: *default-logging
+    expose:
+      - "4000"
+    ports:
+      # Isolated loopback port (never collides with production 4000)
+      - "127.0.0.1:4100:4000"
+    env_file:
+      - ../.env.staging
+    environment:
+      - REDIS_URL=redis://redis-staging:6379
+      - SOCKET_PORT=4000
+      - SOCKET_HOST=0.0.0.0
+      - CORS_ORIGIN=http://127.0.0.1:8080
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:4000/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      redis-staging:
+        condition: service_healthy
+    networks:
+      - cms-staging-network
+
+  nginx-staging:
+    image: nginx:alpine
+    container_name: kucet-cms-staging-proxy
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      # Isolated loopback HTTP port (never binds host port 80 used by production)
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./nginx/nginx.staging.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/50x.html:/usr/share/nginx/html/50x.html:ro
+      - ${STAGING_STORAGE_ROOT:-/var/www/kucet-staging-storage}:/usr/share/nginx/html/storage:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:80/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      app-staging:
+        condition: service_healthy
+      realtime-staging:
+        condition: service_healthy
+    networks:
+      - cms-staging-network
+
+  db-staging:
+    image: mysql:8.0
+    container_name: kucet-cms-staging-db
+    restart: unless-stopped
+    logging: *default-logging
+    env_file:
+      - ../.env.staging
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-kucet_cms_staging}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-replace_with_staging_root_password}
+      MYSQL_USER: ${DB_USER:-kucet_staging}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-replace_with_staging_db_password}
+    ports:
+      # Isolated loopback DB port (never collides with production 3306)
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - staging-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - cms-staging-network
+
+  redis-staging:
+    image: redis:7-alpine
+    container_name: kucet-cms-staging-redis
+    restart: unless-stopped
+    logging: *default-logging
+    command: redis-server --appendonly yes
+    ports:
+      # Isolated loopback Redis port (never collides with production 6379)
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - staging-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - cms-staging-network
+
+networks:
+  cms-staging-network:
+    name: kucet_cms_staging_net
+    driver: bridge
+
+volumes:
+  staging-db-data:
+    name: kucet_cms_staging_db_data
+  staging-redis-data:
+    name: kucet_cms_staging_redis_data
