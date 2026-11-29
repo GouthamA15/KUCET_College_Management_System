@@ -8,6 +8,7 @@ vi.mock('@/db', () => ({
     insert: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    execute: vi.fn(),
     transaction: vi.fn(async (cb) => cb({
       select: (...args) => db.select(...args),
       insert: (...args) => db.insert(...args),
@@ -20,16 +21,17 @@ vi.mock('@/db', () => ({
 describe('ArchiveService - Academic Archival Engine', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    db.select.mockReset();
+    db.insert.mockReset();
+    db.update.mockReset();
+    db.delete.mockReset();
+    db.execute.mockReset();
   });
 
   it('should calculate executive archive overview metrics', async () => {
     db.select
       .mockImplementationOnce(() => ({ from: vi.fn().mockReturnThis(), where: vi.fn().mockResolvedValue([{ count: 120 }]) })) // active students
-      .mockImplementationOnce(() => ({ from: vi.fn().mockReturnThis(), where: vi.fn().mockResolvedValue([{ count: 400 }]) })) // logical archived students
-      .mockImplementationOnce(() => ({ from: vi.fn().mockResolvedValue([{ count: 450 }]) })) // legacy archive_students
       .mockImplementationOnce(() => ({ from: vi.fn().mockReturnThis(), where: vi.fn().mockResolvedValue([{ count: 5000 }]) })) // active attendance
-      .mockImplementationOnce(() => ({ from: vi.fn().mockReturnThis(), where: vi.fn().mockResolvedValue([{ count: 20000 }]) })) // logical archived attendance
-      .mockImplementationOnce(() => ({ from: vi.fn().mockResolvedValue([{ count: 5000 }]) })) // legacy archive_student_attendance
       .mockImplementationOnce(() => ({ from: vi.fn().mockResolvedValue([{ count: 800 }]) })) // active marks
       .mockImplementationOnce(() => ({ from: vi.fn().mockResolvedValue([{ count: 4200 }]) })) // archived marks
       .mockImplementationOnce(() => ({ from: vi.fn().mockResolvedValue([{ count: 300 }]) })) // active payments
@@ -43,6 +45,10 @@ describe('ArchiveService - Academic Archival Engine', () => {
         limit: vi.fn().mockResolvedValue([{ id: 1, created_at: new Date('2026-08-01') }])
       }))
       .mockImplementationOnce(() => ({ from: vi.fn().mockResolvedValue([]) })); // policies
+
+    db.execute
+      .mockResolvedValueOnce([[{ count: 450 }]]) // union_archived_students
+      .mockResolvedValueOnce([[{ count: 25000 }]]); // union_archived_attendance
 
     const overview = await ArchiveService.getArchiveOverview();
 
