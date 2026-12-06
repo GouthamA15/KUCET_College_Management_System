@@ -9,6 +9,7 @@ import { studentAdmissionDrafts } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { formatDate } from '@/lib/date';
 import { getInstitutionalLogoDataUrl } from '@/lib/institutional-logo';
+import { generateAdmissionQrDataUrl } from '@/lib/admission-qr';
 import logger from '@/lib/logger';
 
 export async function GET(req) {
@@ -109,8 +110,9 @@ export async function GET(req) {
     }
 
     const logoUrl = getInstitutionalLogoDataUrl();
+    const { url: admissionUrl, dataUrl: qrCodeUrl } = await generateAdmissionQrDataUrl();
     const pdfBuffer = await renderToBuffer(
-      React.createElement(AdmissionFormPDF, { data: formData, logoUrl })
+      React.createElement(AdmissionFormPDF, { data: formData, logoUrl, qrCodeUrl, admissionUrl })
     );
 
     const safeRoll = (rollNo || formData.admission_no || 'blank').replace(/[^a-zA-Z0-9_-]/g, '_');

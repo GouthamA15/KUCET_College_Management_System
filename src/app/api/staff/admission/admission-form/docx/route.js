@@ -102,7 +102,7 @@ export async function GET(req) {
       }
     }
 
-    const docxBuffer = generateAdmissionFormDocx(formData);
+    const docxBuffer = await generateAdmissionFormDocx(formData);
     const safeRoll = (rollNo || formData.admission_no || 'blank').replace(/[^a-zA-Z0-9_-]/g, '_');
     const filename = `kucet_admission_form_${safeRoll}.docx`;
 

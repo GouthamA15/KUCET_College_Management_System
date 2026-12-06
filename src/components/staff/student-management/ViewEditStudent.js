@@ -10,6 +10,7 @@ import { COLLEGE_CONFIG, formatGenderLabel } from '@/lib/college-config';
 import { formatIndianNumber } from '@/lib/financial-utils';
 import { getAssetUrl } from '@/lib/assets';
 import ImageWithLoading from '@/components/ui/ImageWithLoading';
+import AdmissionFormDownloadModal from '@/components/staff/admission/AdmissionFormDownloadModal';
 
 const DatePickerInput = forwardRef(({ value, onClick, ...props }, ref) => (
     <input
@@ -33,6 +34,7 @@ export default function ViewEditStudent({ fetchedStudent, setFetchedStudent, set
   const [originalAcademicsList, setOriginalAcademicsList] = useState(null);
   const [imagePreviewOpen, setImagePreviewOpen] = useState(false);
   const [imagePreviewSrc, setImagePreviewSrc] = useState(null);
+  const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [_annualIncomeDisplay, _setAnnualIncomeDisplay] = useState('');
 
   const sanitizeDigits = (input, maxLen = 10) => {
@@ -355,6 +357,17 @@ export default function ViewEditStudent({ fetchedStudent, setFetchedStudent, set
                 <div className="text-gray-600 mt-1">Admission No: {fetchedStudent.admission_no || 'N/A'}</div>
                 <div className="text-gray-600">DOB: {formatDate(fetchedStudent.date_of_birth)}</div>
                 <div className="text-gray-600">Course: {getBranchFromRoll(fetchedStudent.roll_no) || 'N/A'}</div>
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-indigo-100 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsFormModalOpen(true)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#0b3578] hover:bg-[#082654] text-white rounded text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                >
+                  <span>📄</span>
+                  <span>Print Admission Form</span>
+                </button>
               </div>
             </div>
 
@@ -712,6 +725,11 @@ export default function ViewEditStudent({ fetchedStudent, setFetchedStudent, set
         </div>
       )}
       <ImagePreviewModal src={imagePreviewSrc} alt="Profile preview" open={imagePreviewOpen} onClose={() => setImagePreviewOpen(false)} />
+      <AdmissionFormDownloadModal
+        isOpen={isFormModalOpen}
+        onClose={() => setIsFormModalOpen(false)}
+        initialStudent={fetchedStudent}
+      />
     </div>
   );
 }

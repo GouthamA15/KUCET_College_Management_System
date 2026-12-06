@@ -5,10 +5,12 @@ import { useRouter } from 'next/navigation';
 import { useStaff } from '@/context/StaffContext';
 import toast from 'react-hot-toast';
 import { StaffDashboardSkeleton } from '@/components/ui/DashboardSkeleton';
+import AdmissionFormDownloadModal from '@/components/staff/admission/AdmissionFormDownloadModal';
 
 export default function AdmissionDashboardClient() {
   const router = useRouter();
   const [missingApaarCount, setMissingApaarCount] = useState(0);
+  const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const { 
     staffData: staff, 
     loading: isLoading, 
@@ -165,6 +167,15 @@ export default function AdmissionDashboardClient() {
       tone: 'bg-blue-50 text-blue-800',
       path: '/staff/admission/id-cards/bulk',
       badge: 0
+    },
+    {
+      key: 'admission-form',
+      label: 'Official Admission Form',
+      description: 'Download the physical admission form replica in PDF or Word (.docx).',
+      icon: '📄',
+      tone: 'bg-emerald-50 text-emerald-800',
+      action: 'open-form-modal',
+      badge: 0
     }
   ];
 
@@ -224,7 +235,7 @@ export default function AdmissionDashboardClient() {
           </div>
 
           <div className="relative w-full p-0">
-            <div className="lg:hidden flex flex-col justify-between gap-2.5">
+            <div className="lg:hidden flex flex-col justify-between gap-3">
               <div className="space-y-1 text-left text-white">
                 <h1 className="text-2xl font-bold tracking-tight text-white leading-tight select-none">
                   Welcome, {fullName}
@@ -239,16 +250,34 @@ export default function AdmissionDashboardClient() {
                   </span>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsFormModalOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 bg-white/15 hover:bg-white/25 active:bg-white/30 text-white rounded-lg border border-white/25 text-xs font-bold transition-all shadow-sm cursor-pointer"
+              >
+                <span>📄</span>
+                <span>Download Admission Form</span>
+              </button>
             </div>
 
-            <div className="hidden lg:block text-left text-white">
-              <h1 className="text-2xl font-bold tracking-tight text-white select-none">
-                Welcome back, {fullName}
-              </h1>
-              <div className="mt-2 text-xs font-medium text-blue-100/90 space-y-0.5 select-none">
-                <div>{employeeLabel}</div>
-                <div>Admission Team</div>
+            <div className="hidden lg:flex items-center justify-between text-left text-white">
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-white select-none">
+                  Welcome back, {fullName}
+                </h1>
+                <div className="mt-2 text-xs font-medium text-blue-100/90 space-y-0.5 select-none">
+                  <div>{employeeLabel}</div>
+                  <div>Admission Team</div>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsFormModalOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 active:bg-white/25 text-white rounded-lg border border-white/25 text-xs font-bold transition-all shadow-sm hover:shadow cursor-pointer backdrop-blur-xs"
+              >
+                <span className="text-sm">📄</span>
+                <span>Download Admission Form</span>
+              </button>
             </div>
           </div>
         </header>
@@ -295,8 +324,8 @@ export default function AdmissionDashboardClient() {
                     <button
                       key={card.key}
                       type="button"
-                      onClick={() => router.push(card.path)}
-                      className="group w-full text-left rounded-lg border border-slate-200 bg-slate-50 p-3 transition-all hover:border-blue-200 hover:bg-white hover:shadow-sm flex items-start justify-between gap-3"
+                      onClick={() => card.action === 'open-form-modal' ? setIsFormModalOpen(true) : router.push(card.path)}
+                      className="group w-full text-left rounded-lg border border-slate-200 bg-slate-50 p-3 transition-all hover:border-blue-200 hover:bg-white hover:shadow-sm flex items-start justify-between gap-3 cursor-pointer"
                     >
                       <div className="flex items-start gap-3 min-w-0 flex-1">
                         <div className={`h-10 w-10 shrink-0 rounded-lg flex items-center justify-center text-base ${card.tone}`}>
@@ -419,6 +448,11 @@ export default function AdmissionDashboardClient() {
           </div>
         </div>
       </div>
+
+      <AdmissionFormDownloadModal
+        isOpen={isFormModalOpen}
+        onClose={() => setIsFormModalOpen(false)}
+      />
     </div>
   );
 }
