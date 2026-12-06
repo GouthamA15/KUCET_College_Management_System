@@ -181,7 +181,7 @@ function AcademicsContent() {
     ...(staffData?.is_hod || staffData?.is_principal ? [
       { id: 'monitoring', label: 'Academic Monitoring' }
     ] : []),
-    { id: 'requests', label: 'Request Subjects' },
+    { id: 'requests', label: 'Request Subjects', disabled: true },
     ...(staffData?.is_hod ? [
       { id: 'syllabus', label: 'Syllabus Management' },
       { id: 'reactivations', label: 'Reactivations' }
@@ -192,6 +192,33 @@ function AcademicsContent() {
   ];
 
   const [activeTab, setActiveTab] = useState('subjects');
+  const isRequestsDisabled = Boolean(tabs.find(t => t.id === 'requests')?.disabled);
+
+  const renderTabButton = (t, extraClass = '') => {
+    const isDisabled = Boolean(t.disabled);
+    const isActive = activeTab === t.id && !isDisabled;
+    return (
+      <button
+        key={t.id}
+        type="button"
+        disabled={isDisabled}
+        aria-disabled={isDisabled}
+        title={isDisabled ? 'Temporarily disabled' : undefined}
+        onClick={() => {
+          if (!isDisabled) setActiveTab(t.id);
+        }}
+        className={`px-3 py-2 rounded-md text-sm transition-colors ${extraClass} ${
+          isActive
+            ? 'bg-[#0b3578] text-white cursor-pointer'
+            : isDisabled
+              ? 'bg-gray-100 border border-gray-200 text-gray-400 cursor-not-allowed opacity-75'
+              : 'bg-white border text-gray-700 hover:bg-gray-50 cursor-pointer'
+        }`}
+      >
+        {t.label}
+      </button>
+    );
+  };
   const [isMobileDevice, setIsMobileDevice] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [isBottomSheetOpen, setIsBottomSheetOpen] = useState(false);
@@ -310,7 +337,7 @@ function AcademicsContent() {
           </p>
           <ul className="list-disc pl-4 space-y-1">
             <li><strong>My Subjects:</strong> Your current and past subject assignments with attendance and evaluation access.</li>
-            <li><strong>Request Subjects:</strong> Express interest in subjects for upcoming terms. Sent to your HOD for approval.</li>
+            <li className={isRequestsDisabled ? 'text-slate-400' : undefined}><strong>Request Subjects{isRequestsDisabled ? ' (Disabled)' : ''}:</strong> Express interest in subjects for upcoming terms. Sent to your HOD for approval.</li>
             <li><strong>Students:</strong> View student rosters for your assigned classes.</li>
             <li><strong>HOD Access:</strong> View your HOD status or request HOD designation for your department.</li>
           </ul>
@@ -358,7 +385,7 @@ function AcademicsContent() {
                 </p>
                 <ul className="text-xs text-slate-600 leading-relaxed list-disc pl-4 space-y-1">
                   <li><strong>My Subjects:</strong> Your current and past subject assignments with attendance and evaluation access.</li>
-                  <li><strong>Request Subjects:</strong> Express interest in subjects for upcoming terms. Sent to your HOD for approval.</li>
+                  <li className={isRequestsDisabled ? 'text-slate-400' : undefined}><strong>Request Subjects{isRequestsDisabled ? ' (Disabled)' : ''}:</strong> Express interest in subjects for upcoming terms. Sent to your HOD for approval.</li>
                   <li><strong>Students:</strong> View student rosters for your assigned classes.</li>
                   <li><strong>HOD Access:</strong> View your HOD status or request HOD designation for your department.</li>
                 </ul>
@@ -370,31 +397,13 @@ function AcademicsContent() {
 
         {/* Mobile tabs (rendered inline with header, matching Finance page pattern) */}
         <div className="md:hidden flex flex-wrap items-center gap-2 mt-3.5 pb-1">
-          {tabs.map(t => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`px-3 py-2 rounded-md text-sm transition-colors cursor-pointer ${activeTab === t.id ? 'bg-[#0b3578] text-white' : 'bg-white border text-gray-700 hover:bg-gray-50'}`}
-            >
-              {t.label}
-            </button>
-          ))}
+          {tabs.map(t => renderTabButton(t))}
         </div>
       </header>
 
       {/* Desktop tabs (matching Finance page pattern — rendered below header section) */}
       <div className="hidden md:flex items-center gap-2 mb-4">
-        {tabs.map(t => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setActiveTab(t.id)}
-            className={`px-3 py-2 rounded-md text-sm whitespace-nowrap transition-colors cursor-pointer ${activeTab === t.id ? 'bg-[#0b3578] text-white' : 'bg-white border text-gray-700 hover:bg-gray-50'}`}
-          >
-            {t.label}
-          </button>
-        ))}
+        {tabs.map(t => renderTabButton(t, 'whitespace-nowrap'))}
       </div>
 
       {/* ── My Subjects ── */}
@@ -407,7 +416,11 @@ function AcademicsContent() {
           ) : assignmentsList.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-sm font-medium text-gray-500">No subjects assigned</p>
-              <p className="text-xs text-gray-400 mt-1">Use the &quot;Request Subjects&quot; tab to express interest in subjects.</p>
+              <p className="text-xs text-gray-400 mt-1">
+                {isRequestsDisabled
+                  ? 'Contact your HOD or coordinator for subject assignments.'
+                  : 'Use the "Request Subjects" tab to express interest in subjects.'}
+              </p>
             </div>
           ) : (
             <>
@@ -442,7 +455,7 @@ function AcademicsContent() {
       )}
 
       {/* ── Request Subjects ── */}
-      {activeTab === 'requests' && (
+      {!isRequestsDisabled && activeTab === 'requests' && (
         <div className="space-y-5">
           <div className="bg-gradient-to-br from-blue-50/50 via-white to-blue-50/50 border border-blue-100 shadow-sm rounded-sm p-4 sm:p-6">
             <div className="mb-5">
