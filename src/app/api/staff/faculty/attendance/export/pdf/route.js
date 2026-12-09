@@ -18,6 +18,7 @@ import { formatDate, formatDateTime } from '@/lib/date';
 import { Clock } from '@/lib/clock';
 import { pdf } from '@react-pdf/renderer';
 import FullAttendanceExportPDF from '@/pdf/templates/FullAttendanceExportPDF';
+import FullAttendanceSessionPDF from '@/pdf/templates/FullAttendanceSessionPDF';
 import logger from '@/lib/logger';
 import { z } from 'zod';
 
@@ -39,7 +40,9 @@ function getCachedLogoDataUrl() {
 }
 
 const querySchema = z.object({
-  assignment_id: z.preprocess(v => Number(v), z.number().int().positive())
+  assignment_id: z.preprocess(v => Number(v), z.number().int().positive()),
+  format: z.enum(['overall', 'full']).optional().default('overall'),
+  download: z.enum(['0', '1', 'true', 'false']).optional(),
 });
 
 export async function GET(request) {
@@ -51,14 +54,16 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const parseResult = querySchema.safeParse({
-      assignment_id: searchParams.get('assignment_id')
+      assignment_id: searchParams.get('assignment_id'),
+      format: searchParams.get('format') || undefined,
+      download: searchParams.get('download') || undefined,
     });
 
     if (!parseResult.success) {
       return apiError(parseResult.error.errors?.[0]?.message || 'Invalid parameters', 400);
     }
 
-    const { assignment_id } = parseResult.data;
+    const { assignment_id, format, download } = parseResult.data;
 
     // 1. Fetch assignment details
     const assignments = await db.select({
@@ -358,9 +363,10 @@ export async function GET(request) {
     // 9. Institutional Logo (In-Memory Cached Base64 data URI)
     const logoDataUrl = getCachedLogoDataUrl();
 
-    // 10. Generate PDF
+    // 10. Generate PDF (overall = portrait summary, full = session-wise horizontal S1..Sn)
+    const TemplateComponent = format === 'full' ? FullAttendanceSessionPDF : FullAttendanceExportPDF;
     const pdfBuffer = await pdf(
-      React.createElement(FullAttendanceExportPDF, {
+      React.createElement(TemplateComponent, {
         logoUrl: logoDataUrl,
         collegeName: 'KU College of Engineering & Technology',
         universityName: 'Kakatiya University Campus, Warangal – 506009',
@@ -385,13 +391,15 @@ export async function GET(request) {
 
     const safeSubject = (subject_code || 'SUB').replace(/[^a-zA-Z0-9_-]/g, '_');
     const safeBranch = (branch || 'BRANCH').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `attendance_register_${safeSubject}_${safeBranch}_Sem${course_semester}.pdf`;
+    const prefix = format === 'full' ? 'full_attendance' : 'overall_attendance';
+    const filename = `${prefix}_${safeSubject}_${safeBranch}_Sem${course_semester}.pdf`;
+    const disposition = download === '1' || download === 'true' ? 'attachment' : 'inline';
 
     return new NextResponse(pdfBuffer, {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `inline; filename="${filename}"`,
+        'Content-Disposition': `${disposition}; filename="${filename}"`,
         'Cache-Control': 'no-cache, no-store, must-revalidate'
       }
     });

@@ -442,7 +442,38 @@ For transferring admitted student records from KUCET CMS into the Kakatiya Unive
 
 ---
 
-## 16. Cross-References
+## 16. Official Admission Form Export (PDF & DOCX), Dynamic QR & Public Report Gate
+
+*(Added in commits `a573f8ac`, `86686c21`, `bda9b444` — December 6–9, 2026)*
+
+### 16.1 Dynamic Online Admission QR Utility (`src/lib/admission-qr.js`)
+Generates environment-aware QR codes pointing directly to `/admission`:
+- **`getAdmissionFormUrl(explicitBaseUrl)`**: Resolves the canonical public `/admission` URL using runtime `process.env['NEXT_PUBLIC_BASE_URL']`, `APP_URL`, `NEXT_PUBLIC_APP_URL`, or `getPublicBaseUrl()`, normalizing protocol (`http://` for `localhost`, `https://` otherwise) and stripping trailing slashes.
+- **`generateAdmissionQrDataUrl(explicitBaseUrl)`**: Produces a `360px` PNG Data URL (`errorCorrectionLevel: 'M'`, `margin: 1`) for React-PDF embedding.
+- **`generateAdmissionQrBuffer(explicitBaseUrl)`**: Produces a PNG `Buffer` for OpenXML `.docx` embedding.
+
+### 16.2 PDF & DOCX Form Templates
+- **PDF Template ([`AdmissionFormPDF.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/pdf/templates/AdmissionFormPDF.js))**:
+  - Accepts `{ data, logoUrl, qrCodeUrl, admissionUrl }`.
+  - Renders `data.signature` inside the bottom divider slot of the top-right photo box (`photoSignatureDivider`) and embeds the dynamic QR code in the centered footer (`footerQrCenter`) with a `VectorQrFallback` SVG `<Path>` renderer if `qrCodeUrl` is omitted.
+  - Consumed by `GET /api/staff/admission/admission-form/pdf` and `POST /api/public/admission/report/pdf`.
+- **DOCX Generator ([`admission-form-docx.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/lib/admission-form-docx.js))**:
+  - Converted to `async function generateAdmissionFormDocx(data = {}, options = {})` returning `Promise<Buffer>`.
+  - Embeds `word/media/image2.png` (`rIdQr`) in the footer and adds `word/settings.xml` (`compatibilityMode="15"`, `dontUseHTMLParagraphAutoSpacing`) plus a 1pt trailing paragraph (`w:line="20"`) for single-page A4 Word/LibreOffice/Google Docs fidelity.
+  - Note: Currently reads `public/assets/ku-college-logo.png` / `ku-logo.png` directly via `fs.existsSync` instead of `getInstitutionalLogoBuffer()`.
+- **Staff Entry Points**: `AdmissionFormDownloadModal` is wired into [`AdmissionDashboardClient.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/staff/admission/dashboard/AdmissionDashboardClient.js), [`StaffStudentManagement.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/StaffStudentManagement.js), and [`ViewEditStudent.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/student-management/ViewEditStudent.js).
+
+### 16.3 Public Admission Report PDF & Pre-Submission Gate (`POST /api/public/admission/report/pdf`)
+- **Pre-Submission Gate ([`src/app/admission/page.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/admission/page.js))**: In Review Mode, applicants must click **Download Report** (`handleDownloadReport()`) to set `hasDownloadedReport = true` before **Confirm & Submit Application** (`handleFinalSubmit()`) is enabled. Returning to **Edit Information** resets `hasDownloadedReport` to `false`.
+- **API Endpoint ([`src/app/api/public/admission/report/pdf/route.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/api/public/admission/report/pdf/route.js))**:
+  - Public unauthenticated `POST` endpoint rate-limited to `20` requests/hour via `checkRateLimit(getTieredKey(req, 'admission-report-pdf'), 20, 3600)`.
+  - Normalizes `body.pfp` (JPEG) and `body.signature` (PNG) via `sharp` when non-native formats (e.g., WebP) are supplied, and renders `AdmissionFormPDF` to a downloadable PDF attachment (`KUCET_Admission_Report_<NAME>.pdf`).
+  - **Audit Note**: Does not use `wrapHandler`/Zod validation or enforce explicit payload/base64 size limits prior to decoding (tracked in [known-issues.md](../troubleshooting/known-issues.md)).
+- **Localhost Dev-OTP Fallback ([`src/app/api/public/admission/email/send-otp/route.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/api/public/admission/email/send-otp/route.js))**: When `NODE_ENV !== 'production'` and `host`/`x-forwarded-host` resolves to `localhost`/`127.0.0.1`/`::1`, failed email delivery returns `devOtp` in the JSON response so local developers can test `/admission` without SMTP/Brevo.
+
+---
+
+## 17. Cross-References
 
 - Database Schemas: [schema.md](../database/schema.md)
 - Student ID Card Generation: [id-card-generation.md](./id-card-generation.md)

@@ -3,7 +3,7 @@ import { useState, useEffect, Fragment } from 'react';
 import toast from 'react-hot-toast';
 import { 
   ArrowLeft, Calendar, Users, Activity, History, BookOpen, 
-  Edit3, Plus, FileText, CheckCircle2, Clock, Download, FileSpreadsheet 
+  Edit3, Plus, FileText, CheckCircle2, Clock, Download, FileSpreadsheet, Loader2 
 } from 'lucide-react';
 import LectureTopicModal from './LectureTopicModal';
 import { formatDate, formatDateTime } from '@/lib/date';
@@ -14,6 +14,61 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
   const [loading, setLoading] = useState(true);
   const [expandedSession, setExpandedSession] = useState(null);
   const [topicModalSession, setTopicModalSession] = useState(null);
+  const [downloadingFormat, setDownloadingFormat] = useState(null);
+
+  const handleDownloadPdf = async (format) => {
+    if (submittedSessions.length === 0) {
+      toast.error('No submitted attendance sessions to export.');
+      return;
+    }
+    if (downloadingFormat === format) return;
+
+    setDownloadingFormat(format);
+    const label = format === 'full' ? 'Full Attendance' : 'Overall Attendance';
+    const toastId = toast.loading(`Generating ${label} PDF...`);
+
+    try {
+      const res = await fetch(
+        `/api/staff/faculty/attendance/export/pdf?assignment_id=${encodeURIComponent(assignment.id)}&format=${format}&download=1`
+      );
+      if (!res.ok) {
+        let errMsg = `Failed to generate ${label} PDF.`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) errMsg = errJson.error;
+        } catch {
+          // ignore non-json error
+        }
+        throw new Error(errMsg);
+      }
+
+      const blob = await res.blob();
+      const cd = res.headers.get('Content-Disposition') || '';
+      const fnMatch = cd.match(/filename="?([^"]+)"?/i);
+      const safeSub = String(assignment.subject_code || 'SUB').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const filename = fnMatch?.[1] || `${format}_attendance_${safeSub}.pdf`;
+
+      const url = window.URL.createObjectURL(blob);
+      const isIos = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
+      if (isIos) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } else {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+      toast.success(`${label} PDF downloaded!`, { id: toastId });
+    } catch (err) {
+      toast.error(err?.message || `Unable to download ${label} PDF.`, { id: toastId });
+    } finally {
+      setDownloadingFormat((prev) => (prev === format ? null : prev));
+    }
+  };
 
   const toggleSession = (sessionKey) => {
     if (expandedSession === sessionKey) {
@@ -152,28 +207,45 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
             </div>
           </div>
           
-          {/* Action Buttons: Full Attendance Export (PDF & CSV) */}
+          {/* Action Buttons: Overall Attendance & Full Attendance PDF + CSV */}
           <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
-            <a
-              href={submittedSessions.length > 0 ? `/api/staff/faculty/attendance/export/pdf?assignment_id=${assignment.id}` : '#'}
-              target={submittedSessions.length > 0 ? '_blank' : '_self'}
-              rel="noopener noreferrer"
-              onClick={(e) => {
-                if (submittedSessions.length === 0) {
-                  e.preventDefault();
-                  toast.error('No submitted attendance sessions to export.');
-                }
-              }}
-              className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-bold rounded-lg shadow-sm transition-all ${
-                submittedSessions.length > 0
+            <button
+              type="button"
+              disabled={submittedSessions.length === 0 || downloadingFormat === 'overall'}
+              onClick={() => handleDownloadPdf('overall')}
+              className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 min-h-[38px] text-xs font-bold rounded-lg shadow-sm transition-all ${
+                submittedSessions.length > 0 && downloadingFormat !== 'overall'
                   ? 'text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 cursor-pointer'
                   : 'text-gray-400 bg-gray-100 cursor-not-allowed opacity-60'
               }`}
-              title="Download Full Semester Attendance Register (A4 Portrait PDF)"
+              title="Download Overall Attendance Summary (A4 Portrait PDF)"
             >
-              <Download className="w-4 h-4" />
-              <span>Download Full Attendance</span>
-            </a>
+              {downloadingFormat === 'overall' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>{downloadingFormat === 'overall' ? 'Generating...' : 'Overall Attendance'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submittedSessions.length === 0 || downloadingFormat === 'full'}
+              onClick={() => handleDownloadPdf('full')}
+              className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 min-h-[38px] text-xs font-bold rounded-lg shadow-sm transition-all ${
+                submittedSessions.length > 0 && downloadingFormat !== 'full'
+                  ? 'text-white bg-[#0b3578] hover:bg-[#082654] active:scale-95 cursor-pointer'
+                  : 'text-gray-400 bg-gray-100 cursor-not-allowed opacity-60'
+              }`}
+              title="Download Full Attendance Session-Wise Register (S1..Sn PDF)"
+            >
+              {downloadingFormat === 'full' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileText className="w-4 h-4" />
+              )}
+              <span>{downloadingFormat === 'full' ? 'Generating...' : 'Full Attendance'}</span>
+            </button>
 
             <a
               href={submittedSessions.length > 0 ? `/api/staff/faculty/attendance/export/csv?assignment_id=${assignment.id}` : '#'}
@@ -267,15 +339,26 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
             </p>
           </div>
           {submittedSessions.length > 0 && (
-            <a
-              href={`/api/staff/faculty/attendance/export/pdf?assignment_id=${assignment.id}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-all"
-            >
-              <FileText className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Export Full Register (PDF)</span>
-            </a>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                disabled={downloadingFormat === 'overall'}
+                onClick={() => handleDownloadPdf('overall')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-all cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Overall Attendance (PDF)</span>
+              </button>
+              <button
+                type="button"
+                disabled={downloadingFormat === 'full'}
+                onClick={() => handleDownloadPdf('full')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#0b3578] bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-all cursor-pointer disabled:opacity-60"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#0b3578]" />
+                <span>Full Attendance (PDF)</span>
+              </button>
+            </div>
           )}
         </div>
         

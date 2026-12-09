@@ -45,6 +45,59 @@ To ensure operational stability, the system enforces the following quantitative 
 
 ---
 
+## 4. Production Bug & Security Audit Register (Dec 2026 Pull & Phase II)
+
+*(Audited across commit range `4bf6fc09..1ba6f3af` on `testvanilla`)*
+
+### 4.1 Audit Issue Register
+
+| Issue ID | Title | Category | Severity | Priority | Status | Affected Module & Files |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **AUD-001** | Public Student SSR Page Still Exposes `father_name` & `maskedMobile` | Security | High | P1 | Confirmed | `src/app/public/student/[rollno]/page.js` |
+| **AUD-002** | `FullAttendanceExportPDF` Horizontal-Chunking Unit Tests Failing (4 tests) | Bug / Regression | High | P1 | Confirmed | `src/pdf/templates/FullAttendanceExportPDF.js`, `tests/unit/pdf/full-attendance-export-pdf-render.test.js` |
+| **AUD-003** | Unauthenticated Public PDF Endpoint Lacks Zod Validation & Payload/Image Bounds | Security / Performance | High | P1 | Confirmed | `src/app/api/public/admission/report/pdf/route.js` |
+| **AUD-004** | Spoofable `X-Forwarded-Host` `devOtp` Leak in Non-Production Builds | Security | Medium | P1 | Confirmed | `src/app/api/public/admission/email/send-otp/route.js` |
+| **AUD-005** | Faculty `Request Subjects` UI Disabled While Backend API Remains Active | Module / Architecture | Medium | P2 | Confirmed | `src/app/staff/faculty/academics/page.js`, `src/app/api/staff/faculty/interests/route.js` |
+| **AUD-006** | Proxy Review Atomic `UPDATE` Rejects `NULL` `review_status` Rows with `409` | Bug | Medium | P2 | Confirmed | `src/app/api/staff/faculty/attendance/proxy-reviews/route.js`, `src/components/staff/faculty/ProxyReviewPanel.js` |
+| **AUD-007** | Fragmented Documentation in Lowercase `docs/security/` vs `DOCUMENTATION/` | Architecture / Docs | Medium | P2 | Confirmed | `docs/security/*.md` |
+| **AUD-008** | Duplicated Institutional Logo Lookup in `admission-form-docx.js` | Architecture | Low | P3 | Confirmed | `src/lib/admission-form-docx.js` |
+| **AUD-009** | Migration `0040` Pending on Live Production / Staging Databases | Database / Deployment | Medium | P1 | Potential / Needs Verification | `drizzle/0040_proxy_attendance_review.sql`, `src/app/api/student/attendance/verify/route.js` |
+| **AUD-010** | Mandatory Report Download Gate Can Block Admission Submission on Download Failure | Component / UX | Medium | P2 | Potential / Needs Verification | `src/app/admission/page.js`, `src/app/api/public/admission/report/pdf/route.js` |
+| **AUD-011** | Dynamic `headers()` in `RootLayout` & Unbounded `ArchiveService` `UNION` Counts | Scalability / Performance | Low | P2 | Potential / Needs Verification | `src/app/layout.js`, `src/services/archive/ArchiveService.js` |
+
+### 4.2 Detailed Evidence & Remediation Specifications
+
+- **AUD-001 (`src/app/public/student/[rollno]/page.js`)**:
+  - **Evidence**: Commit `9933fc16` stripped `father_name` and `maskedMobile` from `GET /api/public/student/[rollno]` (`route.js`), but `page.js` (lines 103–109, 157, 229, 279) still queries `studentPersonalDetails.father_name` and `students.mobile` and renders them in public HTML without rate limiting.
+  - **Recommended Fix**: Remove `father_name`, `mobile`, and the `studentPersonalDetails` join from `page.js` to match `route.js` zero-trust minimal disclosure.
+  - **Regression Test**: Add Vitest/Playwright assertion verifying `father_name` and phone digits do not appear in `/public/student/[rollno]` HTML.
+- **AUD-002 (`FullAttendanceExportPDF.js` / `full-attendance-export-pdf-render.test.js`)**:
+  - **Evidence**: Commit `2edea590` removed `MAX_SESSIONS_PER_CHUNK` and `S1..Sn` columns from `FullAttendanceExportPDF.js` without updating `tests/unit/pdf/full-attendance-export-pdf-render.test.js`, causing 4 unit test failures in Vitest.
+  - **Recommended Fix**: Confirm with product stakeholders whether `S1..Sn` columns are permanently deprecated; if yes, update `full-attendance-export-pdf-render.test.js` and remove unused `sessions`/`sessionStats` parameters cleanly.
+- **AUD-003 (`POST /api/public/admission/report/pdf`)**:
+  - **Evidence**: Accepts arbitrary JSON without `wrapHandler`/Zod schema; `normalizeDataUriForPdf()` passes `trimmed` JPEG/PNG data URIs verbatim (lines 22–27) and decodes base64 into `sharp()` without byte-length or pixel-dimension caps.
+  - **Recommended Fix**: Wrap with Zod schema, enforce max payload/image size (e.g. `<= 1.5 MB` decoded), and validate/re-encode all images with `sharp(..., { limitInputPixels: ... })`.
+  - **Regression Test**: Unit test rejecting oversized payloads (`413`/`400`) and malformed `data:image/jpeg;base64,` strings.
+- **AUD-004 (`POST /api/public/admission/email/send-otp`)**:
+  - **Evidence**: `isLocalhostDev(req)` checks `req.headers.get('host') || req.headers.get('x-forwarded-host')` when `NODE_ENV !== 'production'` and returns `devOtp` in JSON.
+  - **Recommended Fix**: Gate `devOtp` strictly on `NODE_ENV === 'development'` AND an explicit local-only flag (never trust `x-forwarded-host` alone).
+- **AUD-005 (`src/app/staff/faculty/academics/page.js`)**:
+  - **Evidence**: Tab `{ id: 'requests', label: 'Request Subjects', disabled: true }` is disabled in UI only; `POST /api/staff/faculty/interests` remains callable directly.
+  - **Recommended Fix**: If subject requests must be disabled institution-wide, enforce a feature flag on `POST /api/staff/faculty/interests` returning `403`/`503`.
+- **AUD-006 (`src/app/api/staff/faculty/attendance/proxy-reviews/route.js`)**:
+  - **Evidence**: Line 191 and `ProxyReviewPanel.js:98` treat `review_status === null` as pending, but line 243 `UPDATE ... WHERE review_status = 'PENDING'` fails to match `NULL`.
+  - **Recommended Fix**: Change line 243 predicate to `or(eq(attendanceSessionLogs.review_status, 'PENDING'), isNull(attendanceSessionLogs.review_status))`.
+
+### 4.3 Prioritized Audit Queue
+
+1. **Critical Issues**: None confirmed in audited scope.
+2. **High-Priority Issues (P1)**: `AUD-001`, `AUD-002`, `AUD-003`.
+3. **Medium-Priority Issues (P1/P2)**: `AUD-004` (P1), `AUD-009` (P1), `AUD-005` (P2), `AUD-006` (P2), `AUD-007` (P2), `AUD-010` (P2), `AUD-011` (P2).
+4. **Low-Priority Issues (P3)**: `AUD-008`.
+5. **Tests Required Before Production**: Fix/align `full-attendance-export-pdf-render.test.js` (`AUD-002`), add `POST /api/public/admission/report/pdf` size/malformed-image unit tests (`AUD-003`), add `/public/student/[rollno]` SSR PII-absence test (`AUD-001`), and run migration `0040` + live E2E staging verification (`AUD-009`).
+
+---
+
 ## Cross-References
 
 * [System Debugging Guide](./debugging-guide.md)
