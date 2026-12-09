@@ -111,6 +111,14 @@ const styles = StyleSheet.create({
     height: 20,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 2,
+    paddingVertical: 1,
+    overflow: 'hidden',
+  },
+  signatureImage: {
+    width: '100%',
+    height: '100%',
+    objectFit: 'contain',
   },
   photoBoxCaption: {
     fontSize: 7.5,
@@ -444,7 +452,9 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null, qrCodeUrl 
               <View style={styles.photoInnerSlot}>
                 {data.photo ? <Image src={data.photo} style={styles.photoImage} /> : null}
               </View>
-              <View style={styles.photoSignatureDivider} />
+              <View style={styles.photoSignatureDivider}>
+                {data.signature ? <Image src={data.signature} style={styles.signatureImage} /> : null}
+              </View>
             </View>
             <Text style={styles.photoBoxCaption}>Signature of the Student</Text>
           </View>

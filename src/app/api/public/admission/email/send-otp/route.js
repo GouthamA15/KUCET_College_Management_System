@@ -18,6 +18,13 @@ export function maskEmail(email) {
   return `${maskedLocal}@${domain}`;
 }
 
+function isLocalhostDev(req) {
+  if (process.env.NODE_ENV === 'production') return false;
+  const host = (req.headers.get('host') || req.headers.get('x-forwarded-host') || '').toLowerCase();
+  const hostname = host.replace(/^\[|\]$/g, '').split(':')[0];
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+}
+
 export async function POST(req) {
   try {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.ip || 'anonymous';
@@ -115,15 +122,33 @@ export async function POST(req) {
       </p>
     `;
 
-    const emailRes = await sendInstitutionalEmail({
-      to: cleanEmail,
-      subject: 'KUCET Admission - Email Verification OTP',
-      title: 'Student Admission Verification',
-      bodyHtml,
-      category: EMAIL_CATEGORIES.AUTH_OTP,
-    });
+    let emailRes;
+    try {
+      emailRes = await sendInstitutionalEmail({
+        to: cleanEmail,
+        subject: 'KUCET Admission - Email Verification OTP',
+        title: 'Student Admission Verification',
+        bodyHtml,
+        category: EMAIL_CATEGORIES.AUTH_OTP,
+      });
+    } catch (emailErr) {
+      logger.error({ email: cleanEmail, err: emailErr?.message }, '[ADMISSION_OTP] Email provider threw exception');
+      emailRes = { success: false, message: emailErr?.message || 'Email provider error' };
+    }
 
     if (!emailRes?.success) {
+      if (isLocalhostDev(req)) {
+        logger.warn(
+          { email: cleanEmail, devOtp: otp, reason: emailRes?.message },
+          '[ADMISSION_OTP_LOCAL_DEV] Email delivery unavailable on localhost; returning devOtp for local verification'
+        );
+        return apiResponse({
+          success: true,
+          message: 'Localhost dev mode: verification code generated.',
+          maskedEmail: maskEmail(cleanEmail),
+          devOtp: otp,
+        });
+      }
       logger.error({ email: cleanEmail, error: emailRes?.message }, '[ADMISSION_OTP] Failed to deliver verification email');
       return apiError('Unable to send verification email. Please check the address or try again shortly.', 500);
     }
@@ -135,6 +160,18 @@ export async function POST(req) {
     });
   } catch (error) {
     logger.error(error, '[ADMISSION_SEND_OTP_ERROR]');
+    if (process.env.NODE_ENV !== 'production') {
+      const causeMsg = error?.cause?.message || error?.message || '';
+      if (causeMsg.includes('Access denied') || error?.cause?.code === 'ER_ACCESS_DENIED_ERROR') {
+        return apiError(
+          'Database connection failed: MySQL access denied (missing/invalid DB credentials in .env.local).',
+          500
+        );
+      }
+      if (causeMsg) {
+        return apiError(`Send OTP failed: ${causeMsg}`, 500);
+      }
+    }
     return apiError('Internal server error while sending verification code.', 500);
   }
 }
