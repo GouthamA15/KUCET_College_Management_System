@@ -137,6 +137,8 @@ const AdmissionPage = () => {
     const [downloadingReport, setDownloadingReport] = useState(false);
     const [hasDownloadedReport, setHasDownloadedReport] = useState(false);
     const [submittedDraftId, setSubmittedDraftId] = useState(null);
+    const downloadingRef = useRef(false);
+    const submittingRef = useRef(false);
     const [_annualIncomeDisplay, _setAnnualIncomeDisplay] = useState('');
 
     const [emailState, setEmailState] = useState({
@@ -482,11 +484,44 @@ const AdmissionPage = () => {
     );
 
     const handleDownloadReport = async (draftIdOverride = null) => {
-        if (downloadingReport) return;
+        if (downloadingReport || downloadingRef.current) return;
+        downloadingRef.current = true;
         setDownloadingReport(true);
         const toastId = toast.loading('Generating your Admission Report PDF...');
 
         try {
+            let resolvedDraftId = draftIdOverride || submittedDraftId || null;
+
+            // Allocate and persist the authoritative student_admission_drafts.id before generating
+            // the first pre-submission report so `No.: APP-<id>` matches the final confirmation ID.
+            if (!resolvedDraftId) {
+                const allocPayload = {
+                    ...form,
+                    email: form.email.trim().toLowerCase(),
+                    verification_token: emailState.verificationToken,
+                    aadhaar_no: form.aadhaar_no.replace(/\s/g, ''),
+                    apaar_id: form.apaar_id ? form.apaar_id.replace(/\s/g, '') : undefined,
+                    annual_income: form.annual_income,
+                    admission_year: admissionYear,
+                    pfp: files.pfp,
+                    signature: files.signature,
+                    contact_address: contact_address_str,
+                    permanent_address: permanent_address_str,
+                    is_final_submit: false,
+                };
+                const allocRes = await fetch('/api/public/admission', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(allocPayload),
+                });
+                const allocData = await allocRes.json();
+                if (!allocRes.ok || !allocData?.draftId) {
+                    throw new Error(allocData?.error || 'Failed to allocate Application Reference ID.');
+                }
+                resolvedDraftId = allocData.draftId;
+                setSubmittedDraftId(resolvedDraftId);
+            }
+
             const payload = {
                 ...form,
                 admission_year: admissionYear,
@@ -494,7 +529,7 @@ const AdmissionPage = () => {
                 signature: files.signature,
                 contact_address: contact_address_str,
                 permanent_address: permanent_address_str,
-                draftId: draftIdOverride || submittedDraftId || undefined,
+                draftId: resolvedDraftId,
             };
 
             const res = await fetch('/api/public/admission/report/pdf', {
@@ -536,12 +571,14 @@ const AdmissionPage = () => {
         } catch (error) {
             toast.error(error.message || 'Failed to download report.', { id: toastId });
         } finally {
+            downloadingRef.current = false;
             setDownloadingReport(false);
         }
     };
 
     const handleFinalSubmit = async () => {
-        if (loading || !hasDownloadedReport) return; // Prevent double submission or submit before report download
+        if (loading || submittingRef.current || !hasDownloadedReport) return; // Prevent double submission or submit before report download
+        submittingRef.current = true;
         setLoading(true);
         const toastId = toast.loading('Submitting application...');
 
@@ -557,6 +594,8 @@ const AdmissionPage = () => {
             signature: files.signature,
             contact_address: contact_address_str,
             permanent_address: permanent_address_str,
+            draftId: submittedDraftId || undefined,
+            is_final_submit: true,
         };
 
         try {
@@ -576,6 +615,7 @@ const AdmissionPage = () => {
         } catch (error) {
             toast.error(error.message, { id: toastId });
         } finally {
+            submittingRef.current = false;
             setLoading(false);
         }
     };

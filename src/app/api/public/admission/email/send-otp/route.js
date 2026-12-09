@@ -144,7 +144,7 @@ export async function POST(req) {
     if (!emailRes?.success) {
       if (isLocalhostDev(req)) {
         logger.warn(
-          { email: cleanEmail, devOtp: otp, reason: emailRes?.message },
+          { reason: emailRes?.message },
           '[ADMISSION_OTP_LOCAL_DEV] Email delivery unavailable on localhost; returning devOtp for local verification'
         );
         return apiResponse({

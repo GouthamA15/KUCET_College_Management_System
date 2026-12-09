@@ -38,8 +38,19 @@ export async function GET(req) {
         const s = profile.student;
         const pd = s.personal_details || {};
         const ab = s.academic_background || {};
+        let resolvedAdmissionNo = s.admission_no || '';
+        if (!resolvedAdmissionNo) {
+          const linkedDraft = await db
+            .select({ id: studentAdmissionDrafts.id })
+            .from(studentAdmissionDrafts)
+            .where(eq(studentAdmissionDrafts.roll_no, s.roll_no || rollNo))
+            .limit(1);
+          if (linkedDraft.length > 0) {
+            resolvedAdmissionNo = `APP-${linkedDraft[0].id}`;
+          }
+        }
         formData = {
-          admission_no: s.admission_no || '',
+          admission_no: resolvedAdmissionNo,
           branch: s.course || '',
           qualifying_exam: ab.qualifying_exam || '',
           name: s.name || '',
@@ -81,6 +92,7 @@ export async function GET(req) {
       if (draftRows.length > 0) {
         const d = draftRows[0];
         formData = {
+          admission_no: `APP-${d.id}`,
           academic_year: d.admission_year || '',
           branch: d.branch || '',
           qualifying_exam: d.entrance_exam || '',

@@ -23,21 +23,25 @@ export default class RedisRealtimeProvider extends RealtimeProvider {
         const isDev = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'testing';
 
         this.redis = new Redis(this.url, {
-          maxRetriesPerRequest: isDev ? 0 : 3,
-          enableOfflineQueue: !isDev,
+          maxRetriesPerRequest: isDev ? 1 : 3,
+          enableOfflineQueue: false,
           connectTimeout: isDev ? 1000 : 10000,
           retryStrategy(times) {
-            if (isDev) return null;
+            if (isDev && times > 3) return null;
             if (times > 10) return null;
             return Math.min(times * 500, 5000);
           },
         });
         this.redis.on('connect', () => logger.info('[REDIS_CONNECTED]'));
+        this.redis.on('end', () => {
+          // Allow future init() calls to re-establish a fresh client after recovery
+          this.redis = null;
+        });
         this.redis.on('error', (err) => {
           if (err.code === 'ECONNREFUSED') {
             logger.warn(`[REDIS_OFFLINE] Redis server at ${this.url} is unreachable.`);
           } else {
-            logger.error(err, '[REDIS_CONNECTION_ERROR]');
+            logger.error({ code: err.code, message: err.message }, '[REDIS_CONNECTION_ERROR]');
           }
         });
       } catch (err) {
@@ -59,8 +63,19 @@ export default class RedisRealtimeProvider extends RealtimeProvider {
         const rooms = resolveEventRooms(type, payload, options);
         const isPublic = Boolean(options.isPublic || options.broadcastAll);
 
-        if (process.env.NODE_ENV === 'test' && this.redis.status !== 'ready') {
-          logger.info({ type: canonicalType, roomsCount: rooms.length }, '[REDIS_BROADCAST_TEST_SKIPPED]');
+        if (this.redis.status === 'connecting' || this.redis.status === 'connect') {
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, process.env.NODE_ENV === 'development' ? 400 : 1500);
+            this.redis?.once?.('ready', () => { clearTimeout(timer); resolve(); });
+            this.redis?.once?.('error', () => { clearTimeout(timer); resolve(); });
+          });
+        }
+
+        if (this.redis.status !== 'ready') {
+          logger.warn(
+            { type: canonicalType, status: this.redis.status, roomsCount: rooms.length },
+            '[REDIS_BROADCAST_SKIPPED_OFFLINE]'
+          );
           return;
         }
         const eventId = payload.eventId || `${canonicalType}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;

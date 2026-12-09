@@ -9,6 +9,9 @@ import { formatDate } from '@/lib/date';
 import { getInstitutionalLogoDataUrl } from '@/lib/institutional-logo';
 import { generateAdmissionQrDataUrl } from '@/lib/admission-qr';
 import { checkRateLimit, getTieredKey } from '@/lib/rate-limit';
+import { db } from '@/db';
+import { studentAdmissionDrafts } from '@/db/schema';
+import { eq } from 'drizzle-orm';
 import logger from '@/lib/logger';
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024; // 4 MB total JSON payload
@@ -198,8 +201,33 @@ export async function POST(req) {
       ? String(body.annual_income).trim()
       : '';
 
+    // Verify authoritative draftId against persisted student_admission_drafts row
+    let persistedReferenceNo = '';
+    if (body.draftId !== undefined && body.draftId !== null && body.draftId !== '') {
+      const numericDraftId = Number(body.draftId);
+      if (!Number.isInteger(numericDraftId) || numericDraftId <= 0) {
+        return apiError('Invalid application reference ID.', 400);
+      }
+      if (typeof db?.select === 'function') {
+        const draftRows = await db
+          .select({ id: studentAdmissionDrafts.id, email: studentAdmissionDrafts.email })
+          .from(studentAdmissionDrafts)
+          .where(eq(studentAdmissionDrafts.id, numericDraftId))
+          .limit(1);
+        if (draftRows.length === 0) {
+          return apiError('Application reference ID not found.', 404);
+        }
+        const reqEmail = String(body.email || '').trim().toLowerCase();
+        const dbEmail = String(draftRows[0].email || '').trim().toLowerCase();
+        if (reqEmail && dbEmail && reqEmail !== dbEmail) {
+          return apiError('Application reference ID does not match applicant email.', 403);
+        }
+        persistedReferenceNo = `APP-${draftRows[0].id}`;
+      }
+    }
+
     const formData = {
-      admission_no: body.draftId ? `APP-${body.draftId}` : '',
+      admission_no: persistedReferenceNo,
       academic_year: String(body.admission_year || '').trim(),
       branch: String(body.branch || '').trim(),
       qualifying_exam: String(body.entrance_exam || '').trim(),

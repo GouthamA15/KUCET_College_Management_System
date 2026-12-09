@@ -21,6 +21,10 @@ describe('AUD-001: Public Student SSR Page PII Minimization', () => {
 describe('AUD-003: POST /api/public/admission/report/pdf validation', () => {
   beforeEach(() => {
     vi.resetModules();
+    vi.doMock('@/lib/rate-limit', () => ({
+      checkRateLimit: vi.fn().mockResolvedValue({ success: true, remaining: 19 }),
+      getTieredKey: vi.fn().mockReturnValue('aud003-test-key'),
+    }));
   });
 
   it('rejects malformed image data URIs with HTTP 400', async () => {
@@ -194,5 +198,66 @@ describe('Phase 5: Photo & Signature Guidance Layout Order', () => {
     const sigSecBlock = sigSrc.slice(sigSecStart, sigSecStart + 500);
     expect(sigSecBlock.indexOf('<SignatureExamplesCards')).toBeLessThan(sigSecBlock.indexOf('ExaminationVerificationWarning'));
     expect(sigSecBlock.indexOf('<SignatureExamplesCards')).toBeLessThan(sigSecBlock.indexOf('<SignatureGuidanceChecklist'));
+  });
+});
+
+// ── Explicit Opt-In Dev Rate Limit Bypass & Redis Offline Resilience ──────────────────────────
+describe('Rate Limiter Opt-In Dev Bypass & Redis Offline Resilience', () => {
+  const origEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...origEnv };
+    vi.restoreAllMocks();
+  });
+
+  it('enforces rate limits by default in dev/prod and only bypasses when ENABLE_DEV_RATE_LIMIT_BYPASS=true in non-staging dev', async () => {
+    vi.resetModules();
+    vi.doUnmock('@/lib/rate-limit');
+    process.env.NODE_ENV = 'development';
+    delete process.env.NEXT_PUBLIC_WORKING_ENV;
+    delete process.env.ENABLE_DEV_RATE_LIMIT_BYPASS;
+
+    const { checkRateLimit } = await import('@/lib/rate-limit');
+    const enforced1 = await checkRateLimit('dev-enforced-key', 1, 60);
+    const enforced2 = await checkRateLimit('dev-enforced-key', 1, 60);
+    expect(enforced1.success).toBe(true);
+    expect(enforced2.success).toBe(false);
+
+    // Explicit opt-in in development bypasses
+    process.env.ENABLE_DEV_RATE_LIMIT_BYPASS = 'true';
+    const devRes = await checkRateLimit('dev-test-key', 1, 60);
+    expect(devRes.success).toBe(true);
+    expect(devRes.backend).toBe('dev-bypass');
+
+    // Production must NEVER bypass even if flag is set
+    process.env.NODE_ENV = 'production';
+    const prodRes1 = await checkRateLimit('prod-test-key', 1, 60);
+    const prodRes2 = await checkRateLimit('prod-test-key', 1, 60);
+    expect(prodRes1.backend).not.toBe('dev-bypass');
+    expect(prodRes2.success).toBe(false);
+  });
+
+  it('RedisRealtimeProvider skips publish gracefully when Redis is offline without throwing', async () => {
+    vi.resetModules();
+    vi.doMock('ioredis', () => ({
+      default: class MockRedis {
+        constructor() { this.status = 'end'; }
+        on() {}
+        once() {}
+        async publish() { throw new Error("Stream isn't writeable"); }
+      },
+    }));
+
+    const { default: RedisRealtimeProvider } = await import('@/lib/providers/realtime/RedisRealtimeProvider');
+    const provider = new RedisRealtimeProvider('redis://127.0.0.1:6379');
+    await expect(provider.broadcast('ADMISSION_DRAFT_CREATED', { id: 240004 })).resolves.toBeUndefined();
+  });
+
+  it('send-otp never logs devOtp in Pino structured logs', () => {
+    const src = fs.readFileSync(
+      path.join(process.cwd(), 'src/app/api/public/admission/email/send-otp/route.js'),
+      'utf8'
+    );
+    expect(src).not.toMatch(/logger\.(warn|info|error)\([^)]*devOtp\s*:/);
   });
 });

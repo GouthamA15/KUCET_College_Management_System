@@ -39,7 +39,10 @@ The public admission portal allows prospective students to submit their demograp
 
 ### Key API Endpoint: `POST /api/public/admission`
 
-- **Rate Limiting**: Enforces a strict rate limit of 5 requests per hour per IP (`getTieredKey(req, 'admission')`) to prevent spam and denial-of-service attempts.
+- **Scoped Rate Limiting**: Enforces a `30/hr` IP+UA flood guard (`admission_ip`) plus a `10/hr` per-applicant key (`getTieredKey(req, 'admission', email)`) for new draft allocation and a `10/10min` per-draft key (`admission_finalize:<draftId>`) for final submission, returning `Retry-After` headers and structured `429` JSON. Local dev bypass requires explicit `ENABLE_DEV_RATE_LIMIT_BYPASS=true` in non-staging `development`.
+- **Idempotency & Double-Submit Protection**: Pre-submission report allocation (`is_final_submit: false`) binds `otp_codes` to `DRAFT:<id>`; timeout retries with the same token return the existing `draftId` idempotently, and final submission (`is_final_submit: true`) updates that same row and marks the token `CONSUMED`. Frontend uses synchronous `useRef` locks (`downloadingRef`, `submittingRef`).
+- **Duplicate Applicant Policy (`409 Conflict`)**: Rejects duplicate `email`, `mobile_hash`, or `aadhaar_hash` against non-`REJECTED` drafts and active student records with structured `{ code: 'DUPLICATE_APPLICATION', conflictField }` without exposing other applicants' PII.
+- **Realtime Resilience**: `ADMISSION_DRAFT_CREATED` broadcasts via `RedisRealtimeProvider` skip gracefully (`[REDIS_BROADCAST_SKIPPED_OFFLINE]`) when Redis is unreachable without rolling back the committed draft.
 - **Zero-Trust Validation**: Every incoming payload is validated using a comprehensive Zod schema (`admissionSchema`).
 - **Data Policy Consent**: Mandatory boolean capture (`legal_consent: true`). Submissions without consent are rejected with HTTP 400.
 
@@ -465,7 +468,11 @@ Generates environment-aware QR codes pointing directly to `/admission`:
 - **Staff Entry Points**: `AdmissionFormDownloadModal` is wired into [`AdmissionDashboardClient.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/staff/admission/dashboard/AdmissionDashboardClient.js), [`StaffStudentManagement.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/StaffStudentManagement.js), and [`ViewEditStudent.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/student-management/ViewEditStudent.js).
 
 ### 16.3 Public Admission Report PDF & Pre-Submission Gate (`POST /api/public/admission/report/pdf`)
-- **Pre-Submission Gate ([`src/app/admission/page.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/admission/page.js))**: In Review Mode, applicants must click **Download Report** (`handleDownloadReport()`) to set `hasDownloadedReport = true` before **Confirm & Submit Application** (`handleFinalSubmit()`) is enabled. Returning to **Edit Information** resets `hasDownloadedReport` to `false`.
+- **Pre-Submission Gate & Application Reference ID (`APP-<id>`) ([`src/app/admission/page.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/admission/page.js))**:
+  - In Review Mode, clicking **Download Report** (`handleDownloadReport()`) atomically allocates and persists the `student_admission_drafts` row via `POST /api/public/admission` (`is_final_submit: false`, binding `otp_codes` to `DRAFT:<id>`) if `submittedDraftId` is not yet set, then generates the pre-submission PDF via `POST /api/public/admission/report/pdf` with `No.: APP-<id>` in the header.
+  - Clicking **Confirm & Submit Application** (`handleFinalSubmit()`) updates the same `student_admission_drafts` row (`draftId`, `is_final_submit: true`), locks the verification token (`CONSUMED`), and displays the identical `APP-<id>` on the confirmation screen.
+  - Staff downloads (`GET /api/staff/admission/admission-form/pdf` and `docx`) resolve `APP-<id>` from `draft_id` or via linked `student_admission_drafts.roll_no` fallback when `students.admission_no` is empty.
+  - Returning to **Edit Information** resets `hasDownloadedReport` to `false`.
 - **API Endpoint ([`src/app/api/public/admission/report/pdf/route.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/api/public/admission/report/pdf/route.js))**:
   - Public unauthenticated `POST` endpoint rate-limited to `20` requests/hour via `checkRateLimit(getTieredKey(req, 'admission-report-pdf'), 20, 3600)`.
   - Enforces `4 MB` max payload (`413`), Zod schema (`admissionReportSchema`), `1.5 MB` decoded image cap, `4096x4096` / `16M` pixel bounds via `sharp`, and mandatory JPEG/PNG re-encoding before rendering `AdmissionFormPDF`.

@@ -130,6 +130,14 @@ function isDuplicateKeyError(err) {
   );
 }
 
+function isLocalDevelopmentBypass() {
+  return (
+    process.env.NODE_ENV === 'development' &&
+    process.env.NEXT_PUBLIC_WORKING_ENV !== 'staging' &&
+    process.env.ENABLE_DEV_RATE_LIMIT_BYPASS === 'true'
+  );
+}
+
 /**
  * Robust 3-Tier Rate Limiter:
  *   1. Upstash Redis (Primary - distributed)
@@ -144,6 +152,10 @@ function isDuplicateKeyError(err) {
  * @returns {Promise<{success: boolean, remaining: number, backend?: string, reason?: string}>}
  */
 export async function checkRateLimit(key, limit, windowSeconds, options = {}) {
+  if (isLocalDevelopmentBypass()) {
+    return { success: true, remaining: limit, backend: 'dev-bypass' };
+  }
+
   const failClosed = Boolean(options?.failClosed);
 
   // 1. Try Upstash Redis first (Distributed REST - if configured)
@@ -277,10 +289,10 @@ export async function checkRateLimit(key, limit, windowSeconds, options = {}) {
 }
 
 /**
- * Generates a Tiered Rate Limit Key combining IP and User-Agent.
+ * Generates a Tiered Rate Limit Key combining IP, User-Agent, and optional discriminator (e.g. email).
  * Prevents locking out an entire campus sharing a single NAT IP.
  */
-export function getTieredKey(req, prefix) {
+export function getTieredKey(req, prefix, discriminator = null) {
   let clientIp = 'unknown_ip';
   if (req.ip) {
     clientIp = req.ip;
@@ -292,7 +304,10 @@ export function getTieredKey(req, prefix) {
   }
 
   const userAgent = req.headers.get('user-agent') || 'unknown_ua';
-  const deviceHash = crypto.createHash('md5').update(`${clientIp}-${userAgent}`).digest('hex');
+  const rawIdentity = discriminator
+    ? `${clientIp}-${userAgent}-${String(discriminator).trim().toLowerCase()}`
+    : `${clientIp}-${userAgent}`;
+  const deviceHash = crypto.createHash('md5').update(rawIdentity).digest('hex');
 
   return `${prefix}:${deviceHash}`;
 }

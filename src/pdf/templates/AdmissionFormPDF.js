@@ -21,29 +21,30 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   logoCol: {
-    width: 68,
+    width: 82,
     alignItems: 'center',
     justifyContent: 'flex-start',
   },
   logo: {
-    width: 50,
-    height: 50,
+    width: 48,
+    height: 48,
     objectFit: 'contain',
   },
   formNoRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
+    justifyContent: 'flex-start',
     marginTop: 4,
     width: '100%',
   },
   formNoLabel: {
     fontFamily: 'Times-Bold',
-    fontSize: 10,
+    fontSize: 8.5,
   },
   formNoValue: {
-    fontFamily: 'Times-Roman',
-    fontSize: 10,
-    marginLeft: 3,
+    fontFamily: 'Times-Bold',
+    fontSize: 8.5,
+    marginLeft: 2,
   },
   centerCol: {
     flex: 1,
@@ -434,7 +435,7 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null, qrCodeUrl 
           <View style={styles.logoCol}>
             {logoUrl ? <Image src={logoUrl} style={styles.logo} /> : null}
             <View style={styles.formNoRow}>
-              <Text style={styles.formNoLabel}>No.</Text>
+              <Text style={styles.formNoLabel}>No.:</Text>
               {data.admission_no ? (
                 <Text style={styles.formNoValue}>{data.admission_no}</Text>
               ) : null}
