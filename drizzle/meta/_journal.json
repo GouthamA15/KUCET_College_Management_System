@@ -281,6 +281,13 @@
             "when": 1791700000000,
             "tag": "0039_safe_attendance_archive_and_snapshots",
             "breakpoints": true
+        },
+        {
+            "idx": 40,
+            "version": "5",
+            "when": 1791800000000,
+            "tag": "0040_proxy_attendance_review",
+            "breakpoints": true
         }
     ]
 }

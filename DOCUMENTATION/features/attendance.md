@@ -28,7 +28,7 @@ flowchart TD
     N -->|No| O[Record FAILED_PIN / LOCKED & Reject 403]
     N -->|Yes| P{5. Device Fingerprint Unique?}
     
-    P -->|Multi-Student Same Device| Q[PROXY DETECTED: Mark Both ABSENT]
+    P -->|Multi-Student Same Device| Q[SUSPICIOUS_PROXY: Preserve Original Student & Queue Faculty Review]
     P -->|Unique Device| R[Atomic Commit: Log SUCCESS + studentAttendance PRESENT]
     
     R --> S[(student_attendance & attendance_session_logs)]
@@ -291,14 +291,33 @@ To maintain regulatory compliance and prevent phantom student rosters:
 
 ## 15. Comprehensive Attendance Register PDF & CSV Export
 
-The attendance export engine provides institutional documentation for exam eligibility, condonation, and university inspection:
-- **Full Attendance Export PDF (`FullAttendanceExportPDF.js`)**: Universal A4 portrait layout with adaptive column distribution, supporting up to 75 students per batch without truncated rows or orphaned summary blocks.
+The attendance export engine provides two distinct A4 portrait PDF formats on `/staff/faculty/attendance/[assignmentId]/history` via [`AttendanceHistoryViewer.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/faculty/AttendanceHistoryViewer.js) and `GET /api/staff/faculty/attendance/export/pdf`:
+- **Overall Attendance (`format=overall`, default — [`FullAttendanceExportPDF.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/pdf/templates/FullAttendanceExportPDF.js))**: Unified A4 portrait summary register (`S.No`, `Roll No`, `Student Name`, `Conducted`, `Present`, `Absent`, `Attendance %` across the 551.28pt printable width). Keeps the trailing 2 student rows grouped with `summaryTotalsRow` and `signaturesBlock` inside `<View wrap={false}>` to prevent orphaned signature blocks. Downloads as `overall_attendance_<SUBJECT>_<BRANCH>_Sem<N>.pdf`.
+- **Full Attendance (`format=full` — [`FullAttendanceSessionPDF.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/pdf/templates/FullAttendanceSessionPDF.js))**: Restored session-wise attendance register displaying horizontal session columns (`S1, S2, ... Sn`) chunked into batches of `MAX_SESSIONS_PER_CHUNK = 10` per A4 page (`Part X of Y`), preserving per-session attendance marks (`P`/`A`/`N`/`M`) and session totals. Downloads as `full_attendance_<SUBJECT>_<BRANCH>_Sem<N>.pdf`.
+- **Mobile & Desktop Download Handling**: Both buttons use `handleDownloadPdf(format)` with per-format loading state (`downloadingFormat`), duplicate-click prevention, Blob Object URL download on desktop/Android, and `window.open(..., '_blank')` fallback on iOS Safari.
 - **Single Session Register PDF (`AttendanceSessionPDF.js`)**: Generates an authoritative signed single-session roster with topics covered, session number, time, GPS coordinates, and breakdown counts (`Present`, `NCC`, `Medical`, `Absent`).
 - **CSV Data Streaming**: Streams raw session and aggregated subject attendance data formatted for university submission.
 
 ---
 
-## 16. Cross-References
+## 16. Shared-Device Collision & Proxy Review Workflow (Phase II, Migration `0040`)
+
+*(Added in commits `9933fc16`, `d2742e26` — November 29, 2026)*
+
+Previously, a multi-student device/IP+UA collision during `POST /api/student/attendance/verify` marked **both** the original verified student and the attempting student as `ABSENT`. Under Phase II hardening:
+1. **Original Student Preservation**: The original student's verified `PRESENT` record in `student_attendance` is never modified or corrupted.
+2. **Suspicious Proxy Logging**: `attendance_session_logs` (expanded by migration `0040_proxy_attendance_review.sql` and `src/db/baseline-rules.js` Rule 40) records `status = 'SUSPICIOUS_PROXY'`, `review_status = 'PENDING'`, `matched_student_id`, and returns HTTP `403`.
+3. **Real-Time Faculty Alert**: Broadcasts `PROXY_ATTEMPTED` via SSE; `FacultyAttendanceContext.js` displays an amber collision toast and dispatches `kucet:proxy-event-logged`.
+4. **Auditable Faculty Resolution (`GET/POST /api/staff/faculty/attendance/proxy-reviews`)**:
+   - Mounted via [`ProxyReviewPanel.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/faculty/ProxyReviewPanel.js) inside `AttendanceSheet.js`.
+   - Authorized faculty, substitute faculty, HOD (within branch), First-Year Coordinator (Sem 1–2), Principal, or Admin resolve pending events atomically inside `db.transaction()`:
+     - `LEGITIMATE_SHARED_DEVICE` → marks attempting student `PRESENT` and logs `PROXY_REVIEW_LEGITIMATE` in `attendance_audit_logs`.
+     - `CONFIRMED_PROXY` → marks attempting student `ABSENT` and logs `PROXY_REVIEW_CONFIRMED` in `attendance_audit_logs`.
+   - Invalidates `UnifiedAttendanceRepository.invalidateStreakSnapshots()` and writes an institutional `logAudit()` entry.
+
+---
+
+## 17. Cross-References
 
 - Examinations & Evaluation System: [examinations.md](./examinations.md)
 - Institutional Reports & Attendance Archival: [reports.md](./reports.md)

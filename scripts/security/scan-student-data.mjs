@@ -24,7 +24,7 @@ const BLOCKED_PATH_PATTERNS = [
   { id: 'blocked-reconciliation-sheet', rx: /reconciliation.*\.(csv|xlsx|xls|json|bak)$/i },
   { id: 'blocked-student-spreadsheet', rx: /(^|\/)(2024-25 BATCH\.csv|Book1\.xlsx|~\$.*\.xlsx?)$/i },
   { id: 'blocked-database-dump', rx: /(^|\/)(college_db.*\.sql|DB\/.*\.sql|.*_students\.sql|.*\.sql\.bak|.*\.dump|.*\.sqlite3?|.*\.db)$/i },
-  { id: 'blocked-env-secret-file', rx: /(^|\/)\.env($|\.(?!example$|production\.template$).+)/i },
+  { id: 'blocked-env-secret-file', rx: /(^|\/)\.env($|\.(?!example$|staging\.example$|production\.template$).+)/i },
   { id: 'blocked-private-signature', rx: /(^|\/).*principal-sign.*\.png$/i },
   { id: 'blocked-id-template', rx: /(^|\/)(KUCE&T 2026\.jpeg|.*official-id-card-template.*)$/i },
   { id: 'blocked-scratch-script', rx: /(^|\/)(scratch[^/]*\.(js|cjs|mjs|py)|temp_[^/]*\.js)$/i },

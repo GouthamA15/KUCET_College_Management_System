@@ -88,7 +88,7 @@ if [[ -f "$ENV_FILE" ]]; then
   log "Loading environment from $ENV_FILE ..."
   set -a
   # shellcheck disable=SC1090
-  source <(tr -d '\r' < "$ENV_FILE")
+  source <(tr -d '\r' < "$ENV_FILE" | sed -E 's/^([A-Za-z0-9_]+)=([^"'\''].*[[:space:]].*)$/\1="\2"/')
   set +a
 else
   log "WARNING: $ENV_FILE not found — proceeding without it."
@@ -208,7 +208,7 @@ fi
 # Reload Nginx proxy safely
 # ---------------------------------------------------------------------------
 log "Validating and reloading Nginx proxy ..."
-docker compose -p deployment_package -f "$COMPOSE_FILE" up -d --no-deps nginx 2>&1
+docker compose -p deployment_package -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d --no-deps nginx 2>&1
 docker exec kucet-cms-proxy nginx -s reload 2>&1 || docker restart kucet-cms-proxy 2>&1 || true
 
 # ---------------------------------------------------------------------------

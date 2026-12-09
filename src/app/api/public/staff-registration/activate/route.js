@@ -13,7 +13,7 @@ export const POST = wrapHandler({
     password: z.string().min(8, 'Password must be at least 8 characters')
   }),
   handler: async (req, { context, data, ip }) => {
-    const rateCheck = await checkRateLimit(`staff_activate:${ip || 'anon'}`, 5, 900);
+    const rateCheck = await checkRateLimit(`staff_activate:${ip || 'anon'}`, 5, 900, { failClosed: true });
     if (!rateCheck.success) {
       return apiError('Too many activation attempts. Please try again later.', 429);
     }

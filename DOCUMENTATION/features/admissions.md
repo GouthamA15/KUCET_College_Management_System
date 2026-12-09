@@ -39,7 +39,10 @@ The public admission portal allows prospective students to submit their demograp
 
 ### Key API Endpoint: `POST /api/public/admission`
 
-- **Rate Limiting**: Enforces a strict rate limit of 5 requests per hour per IP (`getTieredKey(req, 'admission')`) to prevent spam and denial-of-service attempts.
+- **Scoped Rate Limiting**: Enforces a `30/hr` IP+UA flood guard (`admission_ip`) plus a `10/hr` per-applicant key (`getTieredKey(req, 'admission', email)`) for new draft allocation and a `10/10min` per-draft key (`admission_finalize:<draftId>`) for final submission, returning `Retry-After` headers and structured `429` JSON. Local dev bypass requires explicit `ENABLE_DEV_RATE_LIMIT_BYPASS=true` in non-staging `development`.
+- **Idempotency & Double-Submit Protection**: Pre-submission report allocation (`is_final_submit: false`) binds `otp_codes` to `DRAFT:<id>`; timeout retries with the same token return the existing `draftId` idempotently, and final submission (`is_final_submit: true`) updates that same row and marks the token `CONSUMED`. Frontend uses synchronous `useRef` locks (`downloadingRef`, `submittingRef`).
+- **Duplicate Applicant Policy (`409 Conflict`)**: Rejects duplicate `email`, `mobile_hash`, or `aadhaar_hash` against non-`REJECTED` drafts and active student records with structured `{ code: 'DUPLICATE_APPLICATION', conflictField }` without exposing other applicants' PII.
+- **Realtime Resilience**: `ADMISSION_DRAFT_CREATED` broadcasts via `RedisRealtimeProvider` skip gracefully (`[REDIS_BROADCAST_SKIPPED_OFFLINE]`) when Redis is unreachable without rolling back the committed draft.
 - **Zero-Trust Validation**: Every incoming payload is validated using a comprehensive Zod schema (`admissionSchema`).
 - **Data Policy Consent**: Mandatory boolean capture (`legal_consent: true`). Submissions without consent are rejected with HTTP 400.
 
@@ -442,7 +445,47 @@ For transferring admitted student records from KUCET CMS into the Kakatiya Unive
 
 ---
 
-## 16. Cross-References
+## 16. Official Admission Form Export (PDF & DOCX), Dynamic QR & Public Report Gate
+
+*(Added in commits `a573f8ac`, `86686c21`, `bda9b444` — December 6–9, 2026)*
+
+### 16.1 Dynamic Online Admission QR Utility (`src/lib/admission-qr.js`)
+Generates environment-aware QR codes pointing directly to `/admission`:
+- **`getAdmissionFormUrl(explicitBaseUrl)`**: Resolves the canonical public `/admission` URL using runtime `process.env['NEXT_PUBLIC_BASE_URL']`, `APP_URL`, `NEXT_PUBLIC_APP_URL`, or `getPublicBaseUrl()`, normalizing protocol (`http://` for `localhost`, `https://` otherwise) and stripping trailing slashes.
+- **`generateAdmissionQrDataUrl(explicitBaseUrl)`**: Produces a `360px` PNG Data URL (`errorCorrectionLevel: 'M'`, `margin: 1`) for React-PDF embedding.
+- **`generateAdmissionQrBuffer(explicitBaseUrl)`**: Produces a PNG `Buffer` for OpenXML `.docx` embedding.
+
+### 16.2 PDF & DOCX Form Templates
+- **PDF Template ([`AdmissionFormPDF.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/pdf/templates/AdmissionFormPDF.js))**:
+  - Accepts `{ data, logoUrl, qrCodeUrl, admissionUrl }`.
+  - Engineered to render on **strictly 1 A4 page** (`paddingTop: 18`, `paddingBottom: 12`, `minHeight: 13.5` wrapping address rows, `56x56` QR code) even with long realistic names, parent names, and 4-line addresses.
+  - Prioritizes **black-and-white grayscale printing** (`#000000` high-contrast typography and `0.9pt` `#000000` borders on `#ffffff` background, zero ink-heavy fills) while remaining crisp in color.
+  - Renders `data.signature` inside the bottom divider slot of the top-right photo box (`photoSignatureDivider`) and embeds the dynamic QR code in `footerQrCenter` with a `VectorQrFallback` SVG `<Path>` renderer if `qrCodeUrl` is omitted.
+  - Consumed by `GET /api/staff/admission/admission-form/pdf` and `POST /api/public/admission/report/pdf`.
+- **DOCX Generator ([`admission-form-docx.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/lib/admission-form-docx.js))**:
+  - Converted to `async function generateAdmissionFormDocx(data = {}, options = {})` returning `Promise<Buffer>`.
+  - Reuses shared `getInstitutionalLogoBuffer()` from `@/lib/institutional-logo`, embeds `word/media/image2.png` (`rIdQr`) in the footer, and adds `word/settings.xml` (`compatibilityMode="15"`, `dontUseHTMLParagraphAutoSpacing`) plus a 1pt trailing paragraph (`w:line="20"`) for single-page A4 Word/LibreOffice/Google Docs fidelity.
+- **Staff Entry Points**: `AdmissionFormDownloadModal` is wired into [`AdmissionDashboardClient.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/staff/admission/dashboard/AdmissionDashboardClient.js), [`StaffStudentManagement.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/StaffStudentManagement.js), and [`ViewEditStudent.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/student-management/ViewEditStudent.js).
+
+### 16.3 Public Admission Report PDF & Pre-Submission Gate (`POST /api/public/admission/report/pdf`)
+- **Pre-Submission Gate & Application Reference ID (`APP-<id>`) ([`src/app/admission/page.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/admission/page.js))**:
+  - In Review Mode, clicking **Download Report** (`handleDownloadReport()`) atomically allocates and persists the `student_admission_drafts` row via `POST /api/public/admission` (`is_final_submit: false`, binding `otp_codes` to `DRAFT:<id>`) if `submittedDraftId` is not yet set, then generates the pre-submission PDF via `POST /api/public/admission/report/pdf` with `No.: APP-<id>` in the header.
+  - `handleDownloadReport()` verifies `Content-Type` includes `application/pdf`, `blob.size >= 5`, and `%PDF-` magic bytes before triggering the download (using `window.open` fallback on iOS Safari) and setting `hasDownloadedReport = true`. Failed or empty PDF responses leave **Confirm & Submit Application** disabled.
+  - Clicking **Confirm & Submit Application** (`handleFinalSubmit()`) updates the same `student_admission_drafts` row (`draftId`, `is_final_submit: true`), locks the verification token (`CONSUMED`), and displays the identical `APP-<id>` on the confirmation screen.
+  - Staff downloads (`GET /api/staff/admission/admission-form/pdf` and `docx`) resolve `APP-<id>` from `draft_id` or via linked `student_admission_drafts.roll_no` fallback when `students.admission_no` is empty.
+  - Returning to **Edit Information** resets `hasDownloadedReport` to `false`.
+  - Covered by Playwright E2E in `tests/admission.spec.js` (verifying disabled-before-download, actual browser PDF download, enabled-after-download, `APP-101` confirmation, and failed-PDF disabled guard).
+- **API Endpoint ([`src/app/api/public/admission/report/pdf/route.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/api/public/admission/report/pdf/route.js))**:
+  - Public unauthenticated `POST` endpoint rate-limited to `20` requests/hour via `checkRateLimit(getTieredKey(req, 'admission-report-pdf'), 20, 3600)`.
+  - Enforces `4 MB` max payload (`413`), Zod schema (`admissionReportSchema`), `1.5 MB` decoded image cap, `4096x4096` / `16M` pixel bounds via `sharp`, and mandatory JPEG/PNG re-encoding before rendering `AdmissionFormPDF`.
+- **Localhost Dev-OTP Fallback ([`src/app/api/public/admission/email/send-otp/route.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/api/public/admission/email/send-otp/route.js))**: Restricted strictly to `NODE_ENV === 'development'`, `NEXT_PUBLIC_WORKING_ENV !== 'staging'`, and direct `host` header matching `localhost`/`127.0.0.1`/`::1` (never trusts `x-forwarded-host`).
+
+### 16.4 Photo & Signature Guidance Layout
+Both shared components ([`StudentPhotoGuidance.jsx`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/admission/StudentPhotoGuidance.jsx) and [`StudentSignatureGuidance.jsx`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/admission/StudentSignatureGuidance.jsx)) render **Visual Reference Examples at the top** and the **Warning Notice + Accepted/Rejected Checklist below**, preserving all existing wording and validation rules across all consumers (`src/app/admission/page.js`, `src/components/student/UploadWarningModal.jsx`, and `src/app/student/settings/edit-profile/page.js`).
+
+---
+
+## 17. Cross-References
 
 - Database Schemas: [schema.md](../database/schema.md)
 - Student ID Card Generation: [id-card-generation.md](./id-card-generation.md)

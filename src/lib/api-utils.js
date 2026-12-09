@@ -346,12 +346,9 @@ export async function getAuthUser(role = null) {
           payload.branch = payload.branch || 'CSE';
           payload.authorized_branches = ['CSE', 'IT', 'CSD', 'ECE', 'CIVIL', 'MECH', 'EEE'];
         } else if (actualRole === 'faculty' || actualRole === 'hod') {
-          let hasPrincipal = !!payload.is_principal;
-          let hasHodRole = !!payload.is_hod;
-          let hodBranches = Array.isArray(payload.hod_branches) ? [...payload.hod_branches] : [];
-          if (payload.branch && payload.is_hod && hodBranches.length === 0) {
-            hodBranches = [payload.branch];
-          }
+          let hasPrincipal = false;
+          let hasHodRole = false;
+          let hodBranches = [];
 
           try {
             const { staffAccountRoles, staffRoles, facultyHodAssignments } = await import('@/db/schema');
@@ -363,8 +360,8 @@ export async function getAuthUser(role = null) {
                 
               if (roles && roles.length > 0) {
                 const roleCodes = roles.map(r => r.role_code);
-                hasPrincipal = roleCodes.includes('PRINCIPAL') || hasPrincipal;
-                hasHodRole = roleCodes.includes('HOD') || hasHodRole;
+                hasPrincipal = roleCodes.includes('PRINCIPAL');
+                hasHodRole = roleCodes.includes('HOD');
               }
             }
 
@@ -391,13 +388,14 @@ export async function getAuthUser(role = null) {
                   ? activeResult 
                   : (activeResult ? [activeResult] : []);
                 if (assignmentsList.length > 0) {
-                  hodBranches = Array.from(new Set([...hodBranches, ...assignmentsList.map(a => a.department_code)]));
+                  hodBranches = Array.from(new Set(assignmentsList.map(a => a.department_code).filter(Boolean)));
                   hasHodRole = true;
                 }
               }
             }
           } catch (_e) {
-            // DB query error or test mock fallback
+            // Fail closed on DB check error
+            return null;
           }
 
           let isDesignatedSupervisor = false;
@@ -443,7 +441,8 @@ export async function getAuthUser(role = null) {
               return null;
             }
           } catch (_e) {
-            if (!payload.is_first_year_coordinator) return null;
+            // Fail closed on coordinator verification failure
+            return null;
           }
         } else {
           return null;
@@ -462,7 +461,8 @@ export async function getAuthUser(role = null) {
               return null;
             }
           } catch (_e) {
-            if (!payload.is_internship_coordinator) return null;
+            // Fail closed on internship coordinator verification failure
+            return null;
           }
         } else {
           return null;
@@ -476,9 +476,9 @@ export async function getAuthUser(role = null) {
     if (payload.role === 'faculty' && !payload.authorized_branches) {
       try {
         const { staffAccountRoles, staffRoles, facultyHodAssignments } = await import('@/db/schema');
-        let hasPrincipal = !!payload.is_principal;
-        let hasHodRole = !!payload.is_hod;
-        let hodBranches = Array.isArray(payload.hod_branches) ? [...payload.hod_branches] : [];
+        let hasPrincipal = false;
+        let hasHodRole = false;
+        let hodBranches = [];
 
         if (db?.select) {
           const roles = await db.select({ role_code: staffRoles.role_code })
@@ -487,8 +487,8 @@ export async function getAuthUser(role = null) {
             .where(eq(staffAccountRoles.staff_account_id, payload.id));
           if (roles && roles.length > 0) {
             const roleCodes = roles.map(r => r.role_code);
-            hasPrincipal = roleCodes.includes('PRINCIPAL') || hasPrincipal;
-            hasHodRole = roleCodes.includes('HOD') || hasHodRole;
+            hasPrincipal = roleCodes.includes('PRINCIPAL');
+            hasHodRole = roleCodes.includes('HOD');
           }
         }
 
@@ -515,13 +515,9 @@ export async function getAuthUser(role = null) {
                 ? activeResult 
                 : (activeResult ? [activeResult] : []);
               if (assignmentsList.length > 0) {
-                hodBranches = Array.from(new Set([...hodBranches, ...assignmentsList.map(a => a.department_code)]));
+                hodBranches = Array.from(new Set(assignmentsList.map(a => a.department_code).filter(Boolean)));
               }
             }
-          }
-
-          if (hodBranches.length === 0 && payload.branch && payload.is_hod) {
-            hodBranches = [payload.branch];
           }
 
           if (hasPrincipal || hodBranches.length > 0) {
@@ -546,10 +542,18 @@ export async function getAuthUser(role = null) {
               payload.authorized_branches = hodBranches;
             }
             payload.hod_department_code = hodBranches[0] || (hasPrincipal && isDesignatedSupervisor ? 'CSE' : payload.branch);
+          } else {
+            payload.is_hod = false;
+            payload.hod_branches = [];
+            payload.authorized_branches = [];
           }
+        } else {
+          payload.is_hod = false;
+          payload.hod_branches = [];
         }
       } catch (_e) {
-        // Non-fatal
+        payload.is_hod = false;
+        payload.hod_branches = [];
       }
     }
 

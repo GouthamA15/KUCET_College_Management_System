@@ -21,7 +21,7 @@ function validatePasswordStrength(password) {
 export async function POST(req) {
   try {
     // ─── FIX #13: Rate limiting on change-password/student (5 per 15 min) ───
-    const rateCheck = await checkRateLimit(getTieredKey(req, 'change_pwd_student'), 5, 900);
+    const rateCheck = await checkRateLimit(getTieredKey(req, 'change_pwd_student'), 5, 900, { failClosed: true });
     if (!rateCheck.success) {
       const retryAfter = rateCheck.resetIn || rateCheck.ttl || rateCheck.reset || 900;
       return NextResponse.json(

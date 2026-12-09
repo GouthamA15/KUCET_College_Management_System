@@ -494,7 +494,33 @@ Prior to Session 210, rejecting a student admission draft executed an unrecovera
 
 ---
 
-## 21. Cross-References & Related Documentation
+## 21. Phase II Security Remediation, Isolated Staging Infrastructure & December 2026 Feature Pull (`testvanilla` up to `1ba6f3af`)
+
+### Key Engineering Milestones (`4bf6fc09..1ba6f3af`):
+
+1. **December 6–9 Feature Commits (`4bf6fc09..2edea590`)**:
+   - **Faculty Request Subjects Soft Disable (`3470e65e`)**: Disabled the `Request Subjects` tab (`disabled: true`) in `src/app/staff/faculty/academics/page.js` via `renderTabButton()` while keeping `POST /api/staff/faculty/interests` live on the backend.
+   - **Dynamic Admission QR & Form Export (`a573f8ac`, `86686c21`)**: Added `src/lib/admission-qr.js` (`getAdmissionFormUrl`, `generateAdmissionQrDataUrl`, `generateAdmissionQrBuffer`); updated `AdmissionFormPDF.js` (dynamic QR footer + SVG fallback + embedded signature slot), `admission-form-docx.js` (async `Promise<Buffer>`, `word/settings.xml`, QR image embed), and staff download modal triggers across `AdmissionDashboardClient.js`, `StaffStudentManagement.js`, and `ViewEditStudent.js`.
+   - **Public Admission Report PDF & Submission Gate (`bda9b444`)**: Added `POST /api/public/admission/report/pdf` using `sharp` + `AdmissionFormPDF`; added mandatory `hasDownloadedReport` pre-submission gate in `src/app/admission/page.js`; added `isLocalhostDev()` `devOtp` fallback in `POST /api/public/admission/email/send-otp`.
+   - **Attendance Register Portrait Summary (`2edea590`)**: Refactored `src/pdf/templates/FullAttendanceExportPDF.js` to remove horizontal `S1..Sn` session-chunking columns in favor of a unified portrait summary table (`S.No`, `Roll No`, `Student Name`, `Conducted`, `Present`, `Absent`, `Attendance %`) with trailing 2-row `wrap: false` signature anti-orphan grouping.
+
+2. **Phase II Security Remediation & Gap Closure (`9933fc16`, `d2742e26`, `dc46530c`, `e5999505`)**:
+   - **Nonces & Strict Production CSP**: Added `src/lib/csp.js` (`generateCspNonce`, `buildCspHeader`), per-request nonce injection in `src/proxy.js` and `src/app/layout.js`, and static fallback CSP in `next.config.mjs`.
+   - **Time Machine Production Lockdown**: Updated `isTimeMachineEnabled()` in `src/lib/clock.js` to unconditionally return `false` when `NODE_ENV === 'production'`.
+   - **Asset RBAC & Traversal Hardening**: Hardened `src/lib/asset-auth.js` (iterative URI decoding up to 10 passes, control-char/backslash/traversal rejection, 10-role authorization matrix), strict `path.sep` boundary in `src/app/api/assets/view/[...path]/route.js`, and branch-scoped HOD authorization + `private, no-store` headers in `src/app/api/student/requests/image/[request_id]/route.js`.
+   - **3-Tier Distributed Rate Limiter**: Updated `src/lib/rate-limit.js` with Upstash REST Redis → self-hosted TCP Redis (`REDIS_URL` via `ioredis` Lua script with 30s failure cooldown) → MySQL `rate_limits` (`ER_DUP_ENTRY` race retry) → bounded in-memory fallback (`MEMORY_CACHE_MAX_ENTRIES = 5000`, `failClosed` support, `RATE_LIMIT_MULTI_INSTANCE=true`).
+   - **Stale JWT Fail-Closed Resolution**: Hardened `getAuthUser()` in `src/lib/api-utils.js` to resolve `PRINCIPAL`, `HOD`, `facultyHodAssignments`, and coordinator roles authoritatively from DB and fail closed on DB errors.
+   - **Public Student Verification Minimization**: Removed `father_name` and `maskedMobile` from `GET /api/public/student/[rollno]` (`src/app/api/public/student/[rollno]/route.js`) and added 15 req/min fail-closed rate limiting. *(Note: SSR page `src/app/public/student/[rollno]/page.js` still renders `father_name` and `maskedMobile` — tracked in `known-issues.md`.)*
+   - **Proxy Attendance Review (`0040_proxy_attendance_review.sql`)**: Preserved original student's attendance in `POST /api/student/attendance/verify`, added `SUSPICIOUS_PROXY` + review columns via migration `0040` and `src/db/baseline-rules.js` Rule 40, added `GET/POST /api/staff/faculty/attendance/proxy-reviews`, `ProxyReviewPanel.js`, and `FacultyAttendanceContext.js` SSE updates.
+   - **Archive Deduplication & Payment Lock Ordering**: Updated `ArchiveService.getArchiveOverview()` to use SQL `UNION` deduplication across logical and legacy archive tables; moved `GET_LOCK` before `conn.beginTransaction()` in `POST /api/student/requests`, added `txScope` labeled block, added `DATABASE_CHECK_FAILED` fail-secure flag in `PaymentFraudService`, and added manual bank reconciliation guard (`409`) in `PUT /api/staff/requests/[request_id]`.
+   - **CI/CD & Rollback Hardening**: Updated `.github/workflows/deploy.yml`, `DEPLOYMENT_PACKAGE/SCRIPTS/health-check.sh` (`df -Pk /`), `DEPLOYMENT_PACKAGE/SCRIPTS/rollback.sh`, and `.github/workflows/supabase-keep-alive.yml`.
+
+3. **Isolated Staging Infrastructure (`6863a14f`, `1ba6f3af`)**:
+   - Added `DEPLOYMENT_PACKAGE/docker-compose.staging.yml` (`127.0.0.1` loopback ports `3100`/`4100`/`8080`/`3307`/`6380`), `DEPLOYMENT_PACKAGE/nginx/nginx.staging.conf`, `.env.staging.example`, `DEPLOYMENT_PACKAGE/SCRIPTS/setup-staging.sh`, `backup-staging-db.sh`, `staging-health-check.sh`, and Phase II reports in `docs/security/`.
+
+---
+
+## 22. Cross-References & Related Documentation
 
 - [System Architectural Decision Records (ADRs)](./architectural-decisions.md)
 - [Chronological Forensics of Resolved Incidents](./resolved-incidents.md)

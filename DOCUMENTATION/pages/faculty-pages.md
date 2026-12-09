@@ -36,9 +36,11 @@ The streamlined Faculty Profile page now exclusively displays personal and demog
 
 ## Academics Hub (`/staff/faculty/academics`)
 
-The Academics Hub is the primary classroom console for faculty staff. It consolidates subject management, attendance, evaluation, and student lookup under a single tabbed interface, replacing the former `/staff/faculty/teaching` route.
+The Academics Hub is the primary classroom console for faculty staff. It consolidates subject management, attendance, evaluation, student lookup, and HOD/coordinator workflows under a single tabbed interface, replacing the former `/staff/faculty/teaching` route.
 
-The page contains **five tabs**:
+*(Note: As of commit `3470e65e` on December 6, 2026, the **Request Subjects** tab (`id: 'requests'`) is temporarily disabled in the UI via `disabled: true` and `renderTabButton()` in [`src/app/staff/faculty/academics/page.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/staff/faculty/academics/page.js), which prevents rendering `SubjectInterestForm` / `InterestStatusList` and directs faculty to contact their HOD or coordinator. Note that the backend endpoint `POST /api/staff/faculty/interests` remains active.)*
+
+The page contains the following tabs (subject to role/permission visibility):
 
 ### 1. My Subjects
 Displays all faculty subject assignment cards sourced from `faculty_subject_assignments`. Each card includes:

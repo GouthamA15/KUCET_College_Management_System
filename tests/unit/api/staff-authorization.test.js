@@ -49,8 +49,10 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 describe('Staff Identity & Authorization Architecture', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    const { db } = await import('@/db');
+    db.query.facultyHodAssignments.findFirst.mockReset();
   });
 
   describe('getAuthUser - Multi-Role Capability & Isolation Guardrails', () => {
@@ -194,7 +196,7 @@ describe('Staff Identity & Authorization Architecture', () => {
       });
       
       const { db } = await import('@/db');
-      db.query.facultyHodAssignments.findFirst.mockResolvedValueOnce({
+      db.query.facultyHodAssignments.findFirst.mockResolvedValue({
         department_code: 'CSE',
         is_active: true
       });

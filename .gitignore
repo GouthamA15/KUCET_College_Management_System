@@ -53,6 +53,7 @@ refactor_*.js
 .env.local
 .env.test
 .env.prod
+.env.staging
 # vercel
 .vercel
 

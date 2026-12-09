@@ -14,11 +14,20 @@ import crypto from 'crypto';
 
 export async function POST(req) {
   try {
-    const _ip = req.headers.get('x-forwarded-for')?.split(',')[0] || 'anonymous';
-    const rateCheck = await checkRateLimit(getTieredKey(req, 'admission'), 5, 3600); // 5 per hour
-    
-    if (!rateCheck.success) {
-      return apiError('Too many attempts. Please try again in an hour.', 429);
+    // 1. Generous IP+UA flood guard so campus NAT IPs don't lock out distinct applicants
+    const floodCheck = await checkRateLimit(getTieredKey(req, 'admission_ip'), 30, 3600);
+    if (!floodCheck.success) {
+      return new Response(
+        JSON.stringify({
+          error: 'Too many admission requests from this network. Please wait before retrying.',
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: 3600,
+        }),
+        {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '3600' },
+        }
+      );
     }
 
     const json = await req.json();
@@ -106,6 +115,8 @@ export async function POST(req) {
         return /^data:image\/(jpeg|png|webp|jpg);base64,/.test(val);
       }, { message: 'Photograph must be a valid JPEG, PNG, or WebP image data URI' }).nullable().optional(),
       signature: z.string().nullable().optional(),
+      draftId: z.coerce.number().int().positive().nullable().optional(),
+      is_final_submit: z.boolean().optional().default(true),
       legal_consent: z.literal(true, { errorMap: () => ({ message: "You must agree to the Terms & Conditions and Privacy Policy to proceed." }) })
     });
 
@@ -120,7 +131,7 @@ export async function POST(req) {
       identification_mark_2, permanent_address, contact_address, 
       perm_house_no, perm_street, perm_apartment, perm_city, perm_state, perm_pincode, perm_country,
       curr_house_no, curr_street, curr_apartment, curr_city, curr_state, curr_pincode, curr_country,
-      is_current_same_as_permanent, pfp, signature, legal_consent: _legal_consent
+      is_current_same_as_permanent, pfp, signature, draftId: requestedDraftId, is_final_submit, legal_consent: _legal_consent
     } = validatedData;
 
     // --- SECURE EMAIL OWNERSHIP VERIFICATION ---
@@ -153,59 +164,147 @@ export async function POST(req) {
     const tokenRecordKey = `consumed_admission_token:${tokenIdentifier}`;
     const tokenExpiresAt = jwtPayload.exp ? new Date(jwtPayload.exp * 1000) : new Date(Date.now() + 2 * 3600 * 1000);
 
+    // 2. Scoped per-applicant / per-draft rate limit (after schema + email verification)
+    const scopedRateKey = requestedDraftId
+      ? `admission_finalize:${requestedDraftId}`
+      : getTieredKey(req, 'admission', email);
+    const scopedLimit = requestedDraftId ? 10 : 10;
+    const scopedWindow = requestedDraftId ? 600 : 3600;
+    const scopedRateCheck = await checkRateLimit(scopedRateKey, scopedLimit, scopedWindow);
+    if (!scopedRateCheck.success) {
+      return new Response(
+        JSON.stringify({
+          error: 'Too many attempts for this application. Please wait before trying again.',
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: scopedWindow,
+        }),
+        {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': String(scopedWindow) },
+        }
+      );
+    }
+
     // Fast pre-check to prevent redundant image uploads if token is already consumed
+    let existingDraftRecord = null;
     if (db.query?.otpCodes?.findFirst) {
       const alreadyConsumed = await db.query.otpCodes.findFirst({
         where: eq(otpCodes.identifier, tokenRecordKey),
       });
-      if (alreadyConsumed) {
+      if (requestedDraftId) {
+        if (!alreadyConsumed || alreadyConsumed.otp_code !== `DRAFT:${requestedDraftId}`) {
+          return apiError('Verification token has already been used. Please verify your email again.', 400);
+        }
+        existingDraftRecord = await db.query.studentAdmissionDrafts.findFirst({
+          where: and(
+            eq(studentAdmissionDrafts.id, requestedDraftId),
+            eq(studentAdmissionDrafts.email, email),
+            eq(studentAdmissionDrafts.status, 'DRAFT')
+          ),
+        });
+        if (!existingDraftRecord) {
+          return apiError('Referenced admission draft could not be updated.', 404);
+        }
+      } else if (alreadyConsumed) {
+        // Idempotent recovery for pre-submit allocation retry after network timeout
+        if (
+          is_final_submit === false &&
+          typeof alreadyConsumed.otp_code === 'string' &&
+          alreadyConsumed.otp_code.startsWith('DRAFT:')
+        ) {
+          const allocatedId = Number(alreadyConsumed.otp_code.slice(6));
+          if (Number.isInteger(allocatedId) && allocatedId > 0) {
+            const ownDraft = await db.query.studentAdmissionDrafts.findFirst({
+              where: and(
+                eq(studentAdmissionDrafts.id, allocatedId),
+                eq(studentAdmissionDrafts.email, email),
+                eq(studentAdmissionDrafts.status, 'DRAFT')
+              ),
+            });
+            if (ownDraft) {
+              return apiResponse({
+                success: true,
+                draftId: ownDraft.id,
+                idempotent: true,
+                message: 'Application draft already allocated.',
+              });
+            }
+          }
+        }
         return apiError('Verification token has already been used. Please verify your email again.', 400);
       }
     }
     
-    // 1. Email Uniqueness Check (Exclude REJECTED drafts so student can re-apply)
+    // 1. Email Uniqueness Check (Exclude REJECTED drafts and current draft being updated)
     if (email) {
+        const emailConditions = [
+          eq(studentAdmissionDrafts.email, email),
+          ne(studentAdmissionDrafts.status, 'REJECTED'),
+        ];
+        if (requestedDraftId) emailConditions.push(ne(studentAdmissionDrafts.id, requestedDraftId));
         const emailInDraft = await db.query.studentAdmissionDrafts.findFirst({ 
-          where: and(
-            eq(studentAdmissionDrafts.email, email),
-            ne(studentAdmissionDrafts.status, 'REJECTED')
-          )
+          where: and(...emailConditions)
         });
         const emailInStudent = await db.query.students.findFirst({ where: eq(students.email, email) });
         const emailInStaff = await db.query.staffAccounts.findFirst({ where: eq(staffAccounts.email, email) });
         
         if (emailInDraft || emailInStudent || emailInStaff) {
-            return apiError('There is already a form submitted with the details.', 409);
+            return new Response(
+              JSON.stringify({
+                error: 'An active admission application or account already exists with this email address.',
+                code: 'DUPLICATE_APPLICATION',
+                conflictField: 'email',
+              }),
+              { status: 409, headers: { 'Content-Type': 'application/json' } }
+            );
         }
     }
 
-    // 2. Mobile Uniqueness Check (Exclude REJECTED drafts)
+    // 2. Mobile Uniqueness Check (Exclude REJECTED drafts and current draft)
     const mobileHash = hashForIndex(student_mobile);
+    const mobileConditions = [
+      eq(studentAdmissionDrafts.mobile_hash, mobileHash),
+      ne(studentAdmissionDrafts.status, 'REJECTED'),
+    ];
+    if (requestedDraftId) mobileConditions.push(ne(studentAdmissionDrafts.id, requestedDraftId));
     const mobileInDraft = await db.query.studentAdmissionDrafts.findFirst({ 
-      where: and(
-        eq(studentAdmissionDrafts.mobile_hash, mobileHash),
-        ne(studentAdmissionDrafts.status, 'REJECTED')
-      )
+      where: and(...mobileConditions)
     });
     const mobileInStudent = await db.query.students.findFirst({ where: eq(students.mobile_hash, mobileHash) });
     
     if (mobileInDraft || mobileInStudent) {
-        return apiError('There is already a form submitted with the details.', 409);
+        return new Response(
+          JSON.stringify({
+            error: 'An active admission application or student record already exists with this mobile number.',
+            code: 'DUPLICATE_APPLICATION',
+            conflictField: 'student_mobile',
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } }
+        );
     }
 
-    // 3. Aadhaar Uniqueness Check (Exclude REJECTED drafts)
+    // 3. Aadhaar Uniqueness Check (Exclude REJECTED drafts and current draft)
     if (aadhaar_no) {
         const aHash = hashForIndex(aadhaar_no);
+        const aadhaarConditions = [
+          eq(studentAdmissionDrafts.aadhaar_hash, aHash),
+          ne(studentAdmissionDrafts.status, 'REJECTED'),
+        ];
+        if (requestedDraftId) aadhaarConditions.push(ne(studentAdmissionDrafts.id, requestedDraftId));
         const aadhaarInDraft = await db.query.studentAdmissionDrafts.findFirst({ 
-          where: and(
-            eq(studentAdmissionDrafts.aadhaar_hash, aHash),
-            ne(studentAdmissionDrafts.status, 'REJECTED')
-          )
+          where: and(...aadhaarConditions)
         });
         const aadhaarInStudent = await db.query.studentPersonalDetails.findFirst({ where: eq(studentPersonalDetails.aadhaar_hash, aHash) });
         
         if (aadhaarInDraft || aadhaarInStudent) {
-            return apiError('There is already a form submitted with the details.', 409);
+            return new Response(
+              JSON.stringify({
+                error: 'An active admission application or student record already exists with this Aadhaar number.',
+                code: 'DUPLICATE_APPLICATION',
+                conflictField: 'aadhaar_no',
+              }),
+              { status: 409, headers: { 'Content-Type': 'application/json' } }
+            );
         }
     }
 
@@ -277,29 +376,7 @@ export async function POST(req) {
 
     try {
       const result = await runInTransaction(async (tx) => {
-        // 1. Transactional check to enforce single-use atomically
-        if (tx.query?.otpCodes?.findFirst) {
-          const isConsumed = await tx.query.otpCodes.findFirst({
-            where: eq(otpCodes.identifier, tokenRecordKey),
-          });
-          if (isConsumed) {
-            const err = new Error('Verification token has already been used. Please verify your email again.');
-            err.code = 'TOKEN_ALREADY_CONSUMED';
-            throw err;
-          }
-        }
-
-        // 2. Mark token as consumed in same transaction
-        if (tx.insert) {
-          await tx.insert(otpCodes).values({
-            identifier: tokenRecordKey,
-            otp_code: 'CONSUMED',
-            expires_at: tokenExpiresAt,
-          });
-        }
-
-        // 3. Insert student admission draft
-        const insertRes = await tx.insert(studentAdmissionDrafts).values({
+        const draftPayload = {
           status: 'DRAFT',
           admission_year,
           entrance_exam,
@@ -313,8 +390,8 @@ export async function POST(req) {
           student_mobile: encryptedMobile,
           mobile_hash: mobileHash,
           guardian_mobile: encryptedGuardianMobile,
-          pfp: pfpUrl,
-          signature: signatureUrl,
+          pfp: pfpUrl || existingDraftRecord?.pfp || null,
+          signature: signatureUrl || existingDraftRecord?.signature || null,
           exam_rank: exam_rank || null,
           area_status: area_status || null,
           category: category || null,
@@ -337,28 +414,86 @@ export async function POST(req) {
           identification_mark_2: identification_mark_2 || null,
           data_policy_consented_at: new Date(),
           ...addressFields
-        });
+        };
 
+        if (requestedDraftId) {
+          // Verify token is still bound to this exact draftId inside transaction
+          if (tx.query?.otpCodes?.findFirst) {
+            const tokenRow = await tx.query.otpCodes.findFirst({
+              where: eq(otpCodes.identifier, tokenRecordKey),
+            });
+            if (!tokenRow || tokenRow.otp_code !== `DRAFT:${requestedDraftId}`) {
+              const err = new Error('Verification token has already been used. Please verify your email again.');
+              err.code = 'TOKEN_ALREADY_CONSUMED';
+              throw err;
+            }
+          }
+
+          await tx.update(studentAdmissionDrafts)
+            .set({ ...draftPayload, updated_at: new Date() })
+            .where(and(
+              eq(studentAdmissionDrafts.id, requestedDraftId),
+              eq(studentAdmissionDrafts.status, 'DRAFT')
+            ));
+
+          if (is_final_submit !== false && tx.update) {
+            await tx.update(otpCodes)
+              .set({ otp_code: 'CONSUMED' })
+              .where(eq(otpCodes.identifier, tokenRecordKey));
+          }
+
+          return { insertId: requestedDraftId, isUpdate: true };
+        }
+
+        // 1. Transactional check to enforce single-use atomically
+        if (tx.query?.otpCodes?.findFirst) {
+          const isConsumed = await tx.query.otpCodes.findFirst({
+            where: eq(otpCodes.identifier, tokenRecordKey),
+          });
+          if (isConsumed) {
+            const err = new Error('Verification token has already been used. Please verify your email again.');
+            err.code = 'TOKEN_ALREADY_CONSUMED';
+            throw err;
+          }
+        }
+
+        // 2. Insert student admission draft to allocate authoritative ID
+        const insertRes = await tx.insert(studentAdmissionDrafts).values(draftPayload);
         const draftRow = Array.isArray(insertRes) ? insertRes[0] : insertRes;
+
+        // 3. Mark token as bound to this draft (or fully CONSUMED on final submit)
+        if (tx.insert) {
+          const tokenState = is_final_submit === false && draftRow?.insertId
+            ? `DRAFT:${draftRow.insertId}`
+            : 'CONSUMED';
+          await tx.insert(otpCodes).values({
+            identifier: tokenRecordKey,
+            otp_code: tokenState,
+            expires_at: tokenExpiresAt,
+          });
+        }
+
         return draftRow;
       });
 
-      // Realtime Broadcast for Admission Staff
-      try {
-        const { broadcastUpdate } = await import('@/lib/sse');
-        await broadcastUpdate('ADMISSION_DRAFT_CREATED', {
-          id: result?.insertId,
-          name,
-          father_name: father_name || null,
-          exam_rank: exam_rank || null,
-          admission_year,
-          entrance_exam,
-          branch,
-          status: 'DRAFT',
-          created_at: new Date().toISOString()
-        });
-      } catch (_e) {
-        // Non-blocking
+      // Realtime Broadcast for Admission Staff (only on initial creation)
+      if (!result?.isUpdate) {
+        try {
+          const { broadcastUpdate } = await import('@/lib/sse');
+          await broadcastUpdate('ADMISSION_DRAFT_CREATED', {
+            id: result?.insertId,
+            name,
+            father_name: father_name || null,
+            exam_rank: exam_rank || null,
+            admission_year,
+            entrance_exam,
+            branch,
+            status: 'DRAFT',
+            created_at: new Date().toISOString()
+          });
+        } catch (_e) {
+          // Non-blocking
+        }
       }
 
       return apiResponse({ success: true, draftId: result?.insertId, message: 'Your application has been submitted successfully.' });

@@ -172,8 +172,10 @@ export async function GET(request, { params }) {
   const { base, filePath, stat: existingStat } = resolveLocalFilePath(filename);
   const repoPublic = path.join(process.cwd(), 'public');
 
-  // Prevent Directory Traversal
-  if (!filePath.startsWith(base) && !filePath.startsWith(repoPublic)) {
+  // Prevent Directory Traversal (strict path separator boundary)
+  const baseWithSep = base.endsWith(path.sep) ? base : `${base}${path.sep}`;
+  const publicWithSep = repoPublic.endsWith(path.sep) ? repoPublic : `${repoPublic}${path.sep}`;
+  if (!filePath.startsWith(baseWithSep) && !filePath.startsWith(publicWithSep)) {
     return NextResponse.json(
       { error: 'Forbidden' },
       { status: 403, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }

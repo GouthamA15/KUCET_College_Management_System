@@ -142,6 +142,7 @@ export default function AdmissionFormDownloadModal({ isOpen, onClose, initialStu
               <li><strong>28 Numbered Fields:</strong> Preserves all qualifying, category, caste &amp; rank details.</li>
               <li><strong>Official Stationery:</strong> Embedded KU emblem, Exam Branch heading, photo box with signature slot.</li>
               <li><strong>Fee &amp; Postal Grid:</strong> Pre-ruled tables for Convener/Processing/Alumni fees and postal addresses.</li>
+              <li><strong>Online Portal QR:</strong> Embedded scannable QR code redirecting directly to the live online admission portal.</li>
             </ul>
           </div>
         </div>

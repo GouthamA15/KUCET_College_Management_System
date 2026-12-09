@@ -10,7 +10,7 @@ import logger from '@/lib/logger';
 export async function POST(request) {
   try {
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 'anonymous';       
-    const rateCheck = await checkRateLimit(getTieredKey(request, 'login_admin'), 5, 900); // 5 attempts per 15 min
+    const rateCheck = await checkRateLimit(getTieredKey(request, 'login_admin'), 5, 900, { failClosed: true }); // 5 attempts per 15 min
 
     if (!rateCheck.success) {
       return apiError('Too many login attempts. Please try again later.', 429);

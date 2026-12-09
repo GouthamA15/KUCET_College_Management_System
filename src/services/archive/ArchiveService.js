@@ -24,32 +24,55 @@ export class ArchiveService {
    */
   static async getArchiveOverview() {
     try {
-      // 1. Active vs Archived Students Count (logical + legacy deduplicated)
-      const [[activeStudentsRes], [logicalArchivedStudentsRes], [legacyArchivedStudentsRes]] = await Promise.all([
+      // 1. Active vs Archived Students Count (distinct roll numbers across logical + legacy deduplicated)
+      const [[activeStudentsRes], [distinctArchivedStudentsRes]] = await Promise.all([
         db.select({ count: count() }).from(students).where(eq(students.is_archived, false)),
-        db.select({ count: count() }).from(students).where(eq(students.is_archived, true)),
-        db.select({ count: count() }).from(archiveStudents),
+        db.execute(sql`
+          SELECT COUNT(DISTINCT roll_no) AS count FROM (
+            SELECT UPPER(TRIM(roll_no)) AS roll_no FROM students WHERE is_archived = true
+            UNION
+            SELECT UPPER(TRIM(a.roll_no)) AS roll_no FROM archive_students a
+            WHERE NOT EXISTS (
+              SELECT 1 FROM students s_act
+              WHERE UPPER(TRIM(s_act.roll_no)) = UPPER(TRIM(a.roll_no))
+                AND s_act.is_archived = false
+            )
+          ) AS union_archived_students
+        `),
       ]);
 
       const activeStudentsCount = activeStudentsRes?.count || 0;
-      const archivedStudentsCount = Math.max(
-        logicalArchivedStudentsRes?.count || 0,
-        legacyArchivedStudentsRes?.count || 0
-      );
+      const archivedStudentsRows = Array.isArray(distinctArchivedStudentsRes)
+        ? (Array.isArray(distinctArchivedStudentsRes[0]) ? distinctArchivedStudentsRes[0] : distinctArchivedStudentsRes)
+        : [];
+      const archivedStudentsCount = Number(archivedStudentsRows[0]?.count || 0);
 
       // 2. Active vs Archived Records (logical in-place + legacy physical archive)
+      // Deduplicate archived attendance records across in-place logical archive and physical archive table
       const [
         [activeAttRes],
-        [logicalArchivedAttRes],
-        [legacyArchivedAttRes],
+        [distinctArchivedAttRes],
         [activeMarksRes],
         [archivedMarksRes],
         [activePayRes],
         [archivedPayRes]
       ] = await Promise.all([
         db.select({ count: count() }).from(studentAttendance).where(eq(studentAttendance.is_archived, false)),
-        db.select({ count: count() }).from(studentAttendance).where(eq(studentAttendance.is_archived, true)),
-        db.select({ count: count() }).from(archiveStudentAttendance),
+        db.execute(sql`
+          SELECT COUNT(*) AS count FROM (
+            SELECT assignment_id, student_id, date, session FROM student_attendance WHERE is_archived = true
+            UNION
+            SELECT asa.assignment_id, asa.student_id, asa.date, asa.session FROM archive_student_attendance asa
+            WHERE NOT EXISTS (
+              SELECT 1 FROM student_attendance sa_act
+              WHERE sa_act.student_id = asa.student_id
+                AND sa_act.assignment_id = asa.assignment_id
+                AND sa_act.date = asa.date
+                AND sa_act.session = asa.session
+                AND sa_act.is_archived = false
+            )
+          ) AS union_archived_attendance
+        `),
         db.select({ count: count() }).from(studentMarks),
         db.select({ count: count() }).from(archiveStudentMarks),
         db.select({ count: count() }).from(studentFeePayments),
@@ -57,7 +80,10 @@ export class ArchiveService {
       ]);
 
       const activeAttendanceCount = activeAttRes?.count || 0;
-      const archivedAttendanceCount = (logicalArchivedAttRes?.count || 0) + (legacyArchivedAttRes?.count || 0);
+      const archivedAttRows = Array.isArray(distinctArchivedAttRes)
+        ? (Array.isArray(distinctArchivedAttRes[0]) ? distinctArchivedAttRes[0] : distinctArchivedAttRes)
+        : [];
+      const archivedAttendanceCount = Number(archivedAttRows[0]?.count || 0);
       const activeMarksCount = activeMarksRes?.count || 0;
       const archivedMarksCount = archivedMarksRes?.count || 0;
       const activePaymentsCount = activePayRes?.count || 0;

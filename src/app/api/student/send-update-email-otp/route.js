@@ -13,7 +13,7 @@ export async function POST(req) {
     if (!user) return apiError('Unauthorized', 401);
 
     const _ip = req.headers.get('x-forwarded-for')?.split(',')[0] || 'anonymous';
-    const rateCheck = await checkRateLimit(`otp_send_${user.roll_no}`, 8, 900); // 8 attempts per 15 min
+    const rateCheck = await checkRateLimit(`otp_send_${user.roll_no}`, 8, 900, { failClosed: true }); // 8 attempts per 15 min
     
     if (!rateCheck.success) {
       return apiError('Please try again after 15 minutes.', 429);

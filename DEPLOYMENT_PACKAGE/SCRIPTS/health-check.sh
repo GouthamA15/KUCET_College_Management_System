@@ -278,24 +278,32 @@ fi
 # ---------------------------------------------------------------------------
 # CHECK 12: Disk space (warn if < DISK_WARN_GB free)
 # ---------------------------------------------------------------------------
-DISK_FREE_KB=$(df / | awk 'NR==2 {print $4}')
-DISK_FREE_GB=$((DISK_FREE_KB / 1024 / 1024))
-if [[ "$DISK_FREE_GB" -ge "$DISK_WARN_GB" ]]; then
-  record "disk:space" "PASS" "${DISK_FREE_GB}GB free on / (threshold: ${DISK_WARN_GB}GB)"
+DISK_FREE_KB=$(df -Pk / | awk 'NR==2 {print $4}' 2>/dev/null || echo "0")
+if [[ "${DISK_FREE_KB:-}" =~ ^[0-9]+$ ]]; then
+  DISK_FREE_GB=$((DISK_FREE_KB / 1024 / 1024))
+  if [[ "$DISK_FREE_GB" -ge "$DISK_WARN_GB" ]]; then
+    record "disk:space" "PASS" "${DISK_FREE_GB}GB free on / (threshold: ${DISK_WARN_GB}GB)"
+  else
+    record "disk:space" "WARN" "LOW DISK: only ${DISK_FREE_GB}GB free on / (threshold: ${DISK_WARN_GB}GB)"
+  fi
 else
-  record "disk:space" "WARN" "LOW DISK: only ${DISK_FREE_GB}GB free on / (threshold: ${DISK_WARN_GB}GB)"
+  record "disk:space" "WARN" "Unable to parse free disk space on /"
 fi
 
 # ---------------------------------------------------------------------------
 # CHECK 13: RAM usage (warn if > RAM_WARN_PERCENT used)
 # ---------------------------------------------------------------------------
-RAM_TOTAL=$(free | awk '/^Mem:/ {print $2}')
-RAM_USED=$(free  | awk '/^Mem:/ {print $3}')
-RAM_PERCENT=$(( RAM_USED * 100 / RAM_TOTAL ))
-if [[ "$RAM_PERCENT" -le "$RAM_WARN_PERCENT" ]]; then
-  record "ram:usage" "PASS" "${RAM_PERCENT}% RAM used (threshold: ${RAM_WARN_PERCENT}%)"
+RAM_TOTAL=$(free | awk '/^Mem:/ {print $2}' 2>/dev/null || echo "0")
+RAM_USED=$(free | awk '/^Mem:/ {print $3}' 2>/dev/null || echo "0")
+if [[ "${RAM_TOTAL:-0}" =~ ^[0-9]+$ ]] && [[ "${RAM_TOTAL:-0}" -gt 0 ]] && [[ "${RAM_USED:-0}" =~ ^[0-9]+$ ]]; then
+  RAM_PERCENT=$(( RAM_USED * 100 / RAM_TOTAL ))
+  if [[ "$RAM_PERCENT" -le "$RAM_WARN_PERCENT" ]]; then
+    record "ram:usage" "PASS" "${RAM_PERCENT}% RAM used (threshold: ${RAM_WARN_PERCENT}%)"
+  else
+    record "ram:usage" "WARN" "HIGH RAM: ${RAM_PERCENT}% used (threshold: ${RAM_WARN_PERCENT}%)"
+  fi
 else
-  record "ram:usage" "WARN" "HIGH RAM: ${RAM_PERCENT}% used (threshold: ${RAM_WARN_PERCENT}%)"
+  record "ram:usage" "WARN" "Unable to parse memory metrics"
 fi
 
 # ---------------------------------------------------------------------------

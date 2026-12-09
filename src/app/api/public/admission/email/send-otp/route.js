@@ -18,6 +18,18 @@ export function maskEmail(email) {
   return `${maskedLocal}@${domain}`;
 }
 
+function isLocalhostDev(req) {
+  if (process.env.NODE_ENV !== 'development') return false;
+  if (process.env.NEXT_PUBLIC_WORKING_ENV === 'staging') return false;
+  // Never trust X-Forwarded-Host for OTP disclosure; inspect direct Host header only
+  const host = (req.headers.get('host') || '').toLowerCase().trim();
+  if (!host) return false;
+  const hostname = host.startsWith('[')
+    ? host.slice(1, host.indexOf(']'))
+    : host.split(':')[0];
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+}
+
 export async function POST(req) {
   try {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.ip || 'anonymous';
@@ -41,14 +53,14 @@ export async function POST(req) {
       return apiError('Please provide a valid email address format.', 400);
     }
 
-    // 1. IP Rate Limiting (5 requests per 10 minutes)
-    const ipRate = await checkRateLimit(`admission_otp_ip:${ip}`, 5, 600);
+    // 1. IP Rate Limiting (5 requests per 10 minutes, failClosed)
+    const ipRate = await checkRateLimit(`admission_otp_ip:${ip}`, 5, 600, { failClosed: true });
     if (!ipRate.success) {
       return apiError('Too many requests from this network. Please try again after 10 minutes.', 429);
     }
 
-    // 2. Email Rate Limiting (3 requests per 10 minutes)
-    const emailRate = await checkRateLimit(`admission_otp_email:${cleanEmail}`, 3, 600);
+    // 2. Email Rate Limiting (3 requests per 10 minutes, failClosed)
+    const emailRate = await checkRateLimit(`admission_otp_email:${cleanEmail}`, 3, 600, { failClosed: true });
     if (!emailRate.success) {
       return apiError('Too many verification requests for this email. Please try again after 10 minutes.', 429);
     }
@@ -115,15 +127,33 @@ export async function POST(req) {
       </p>
     `;
 
-    const emailRes = await sendInstitutionalEmail({
-      to: cleanEmail,
-      subject: 'KUCET Admission - Email Verification OTP',
-      title: 'Student Admission Verification',
-      bodyHtml,
-      category: EMAIL_CATEGORIES.AUTH_OTP,
-    });
+    let emailRes;
+    try {
+      emailRes = await sendInstitutionalEmail({
+        to: cleanEmail,
+        subject: 'KUCET Admission - Email Verification OTP',
+        title: 'Student Admission Verification',
+        bodyHtml,
+        category: EMAIL_CATEGORIES.AUTH_OTP,
+      });
+    } catch (emailErr) {
+      logger.error({ email: cleanEmail, err: emailErr?.message }, '[ADMISSION_OTP] Email provider threw exception');
+      emailRes = { success: false, message: emailErr?.message || 'Email provider error' };
+    }
 
     if (!emailRes?.success) {
+      if (isLocalhostDev(req)) {
+        logger.warn(
+          { reason: emailRes?.message },
+          '[ADMISSION_OTP_LOCAL_DEV] Email delivery unavailable on localhost; returning devOtp for local verification'
+        );
+        return apiResponse({
+          success: true,
+          message: 'Localhost dev mode: verification code generated.',
+          maskedEmail: maskEmail(cleanEmail),
+          devOtp: otp,
+        });
+      }
       logger.error({ email: cleanEmail, error: emailRes?.message }, '[ADMISSION_OTP] Failed to deliver verification email');
       return apiError('Unable to send verification email. Please check the address or try again shortly.', 500);
     }
@@ -135,6 +165,18 @@ export async function POST(req) {
     });
   } catch (error) {
     logger.error(error, '[ADMISSION_SEND_OTP_ERROR]');
+    if (isLocalhostDev(req)) {
+      const causeMsg = error?.cause?.message || error?.message || '';
+      if (causeMsg.includes('Access denied') || error?.cause?.code === 'ER_ACCESS_DENIED_ERROR') {
+        return apiError(
+          'Database connection failed: MySQL access denied (missing/invalid DB credentials in .env.local).',
+          500
+        );
+      }
+      if (causeMsg) {
+        return apiError(`Send OTP failed: ${causeMsg}`, 500);
+      }
+    }
     return apiError('Internal server error while sending verification code.', 500);
   }
 }

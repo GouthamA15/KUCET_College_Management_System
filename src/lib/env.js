@@ -97,6 +97,7 @@ const envSchema = z.object({
   // Optional / Distributed
   UPSTASH_REDIS_REST_URL: z.string().url().optional(),
   UPSTASH_REDIS_REST_TOKEN: z.string().optional(),
+  RATE_LIMIT_MULTI_INSTANCE: z.enum(['true', 'false']).optional(),
   NEXT_PUBLIC_SENTRY_DSN: z.string().optional(),
 });
 

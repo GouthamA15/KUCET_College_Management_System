@@ -32,7 +32,8 @@ import {
   GraduationCap,
   Home,
   Phone,
-  ShieldCheck
+  ShieldCheck,
+  Download
 } from 'lucide-react';
 
 const DatePickerInput = forwardRef(({ value, onClick, ...props }, ref) => (
@@ -133,6 +134,11 @@ const AdmissionPage = () => {
     const sigInputRef = useRef(null);
     const [loading, setLoading] = useState(false);
     const [submitted, setSubmitted] = useState(false);
+    const [downloadingReport, setDownloadingReport] = useState(false);
+    const [hasDownloadedReport, setHasDownloadedReport] = useState(false);
+    const [submittedDraftId, setSubmittedDraftId] = useState(null);
+    const downloadingRef = useRef(false);
+    const submittingRef = useRef(false);
     const [_annualIncomeDisplay, _setAnnualIncomeDisplay] = useState('');
 
     const [emailState, setEmailState] = useState({
@@ -194,8 +200,13 @@ const AdmissionPage = () => {
                 cooldown: 60,
                 error: '',
                 maskedEmail: data.maskedEmail || cleanEmail,
+                otp: data.devOtp ? String(data.devOtp) : prev.otp,
             }));
-            toast.success('Verification code sent to your email!');
+            if (data.devOtp) {
+                toast.success(`Localhost Dev Mode OTP: ${data.devOtp}`, { duration: 8000 });
+            } else {
+                toast.success('Verification code sent to your email!');
+            }
         } catch (err) {
             setEmailState(prev => ({ ...prev, status: 'IDLE', error: err.message }));
             toast.error(err.message);
@@ -456,6 +467,7 @@ const AdmissionPage = () => {
             return;
         }
 
+        setHasDownloadedReport(false);
         setIsReviewMode(true);
         smoothScrollToTop({ behavior: 'smooth' });
     };
@@ -471,8 +483,122 @@ const AdmissionPage = () => {
         form.perm_house_no, form.perm_apartment, form.perm_street, form.perm_city, form.perm_state, form.perm_pincode, form.perm_country
     );
 
+    const handleDownloadReport = async (draftIdOverride = null) => {
+        if (downloadingReport || downloadingRef.current) return;
+        downloadingRef.current = true;
+        setDownloadingReport(true);
+        const toastId = toast.loading('Generating your Admission Report PDF...');
+
+        try {
+            let resolvedDraftId = draftIdOverride || submittedDraftId || null;
+
+            // Allocate and persist the authoritative student_admission_drafts.id before generating
+            // the first pre-submission report so `No.: APP-<id>` matches the final confirmation ID.
+            if (!resolvedDraftId) {
+                const allocPayload = {
+                    ...form,
+                    email: form.email.trim().toLowerCase(),
+                    verification_token: emailState.verificationToken,
+                    aadhaar_no: form.aadhaar_no.replace(/\s/g, ''),
+                    apaar_id: form.apaar_id ? form.apaar_id.replace(/\s/g, '') : undefined,
+                    annual_income: form.annual_income,
+                    admission_year: admissionYear,
+                    pfp: files.pfp,
+                    signature: files.signature,
+                    contact_address: contact_address_str,
+                    permanent_address: permanent_address_str,
+                    is_final_submit: false,
+                };
+                const allocRes = await fetch('/api/public/admission', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(allocPayload),
+                });
+                const allocData = await allocRes.json();
+                if (!allocRes.ok || !allocData?.draftId) {
+                    throw new Error(allocData?.error || 'Failed to allocate Application Reference ID.');
+                }
+                resolvedDraftId = allocData.draftId;
+                setSubmittedDraftId(resolvedDraftId);
+            }
+
+            const payload = {
+                ...form,
+                admission_year: admissionYear,
+                pfp: files.pfp,
+                signature: files.signature,
+                contact_address: contact_address_str,
+                permanent_address: permanent_address_str,
+                draftId: resolvedDraftId,
+            };
+
+            const res = await fetch('/api/public/admission/report/pdf', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+
+            if (!res.ok) {
+                let errMsg = 'Failed to generate admission report PDF.';
+                try {
+                    const errJson = await res.json();
+                    if (errJson?.error) errMsg = errJson.error;
+                } catch {
+                    // ignore non-json error
+                }
+                throw new Error(errMsg);
+            }
+
+            const contentType = (res.headers.get('content-type') || '').toLowerCase();
+            if (!contentType.includes('application/pdf')) {
+                throw new Error('Server returned an unexpected non-PDF response.');
+            }
+
+            const blob = await res.blob();
+            if (!blob || blob.size < 5) {
+                throw new Error('Generated Admission Report PDF was empty.');
+            }
+            const headerBytes = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+            const headerStr = String.fromCharCode(...headerBytes);
+            if (headerStr !== '%PDF-') {
+                throw new Error('Generated file is not a valid PDF document.');
+            }
+
+            const safeName = (form.name || 'STUDENT')
+                .trim()
+                .replace(/[^a-zA-Z0-9_-]+/g, '_')
+                .replace(/^_+|_+$/g, '')
+                .slice(0, 40) || 'STUDENT';
+            const filename = `KUCET_Admission_Report_${safeName}.pdf`;
+
+            const url = window.URL.createObjectURL(blob);
+            const isIos = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
+            if (isIos) {
+                window.open(url, '_blank', 'noopener,noreferrer');
+            } else {
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                link.rel = 'noopener noreferrer';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+            }
+            setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+
+            setHasDownloadedReport(true);
+            toast.success('Admission Report downloaded! You can now confirm & submit.', { id: toastId });
+        } catch (error) {
+            toast.error(error.message || 'Failed to download report.', { id: toastId });
+        } finally {
+            downloadingRef.current = false;
+            setDownloadingReport(false);
+        }
+    };
+
     const handleFinalSubmit = async () => {
-        if (loading) return; // Prevent double submission
+        if (loading || submittingRef.current || !hasDownloadedReport) return; // Prevent double submission or submit before report download
+        submittingRef.current = true;
         setLoading(true);
         const toastId = toast.loading('Submitting application...');
 
@@ -488,6 +614,8 @@ const AdmissionPage = () => {
             signature: files.signature,
             contact_address: contact_address_str,
             permanent_address: permanent_address_str,
+            draftId: submittedDraftId || undefined,
+            is_final_submit: true,
         };
 
         try {
@@ -500,12 +628,14 @@ const AdmissionPage = () => {
             if (!res.ok) throw new Error(data.error || 'Submission failed.');
             toast.success('Application Submitted Successfully!', { id: toastId });
             localStorage.removeItem('admission_form_draft');
+            setSubmittedDraftId(data?.draftId || null);
             setSubmitted(true);
             setIsReviewMode(false);
             smoothScrollToTop({ behavior: 'smooth' });
         } catch (error) {
             toast.error(error.message, { id: toastId });
         } finally {
+            submittingRef.current = false;
             setLoading(false);
         }
     };
@@ -529,8 +659,35 @@ const AdmissionPage = () => {
                 <div className="max-w-md w-full bg-white rounded-xl shadow-2xl p-4 sm:p-8 text-center border-t-8 border-green-500">
                     <div className="w-20 h-20 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto text-4xl mb-6">✓</div>
                     <h2 className="text-3xl font-bold text-gray-900 mb-2">Success!</h2>
-                    <p className="text-gray-600 mb-8">Your admission request has been submitted. The administration will verify your details and contact you for further steps.</p>
-                    <button onClick={() => window.location.reload()} className="w-full bg-indigo-600 text-white font-bold py-3 rounded-lg hover:bg-indigo-700 transition-colors">Submit Another Form</button>
+                    <p className="text-gray-600 mb-4">Your admission request has been submitted. The administration will verify your details and contact you for further steps.</p>
+                    {submittedDraftId && (
+                        <div className="mb-6 p-3 bg-indigo-50 border border-indigo-200 rounded-lg">
+                            <p className="text-xs font-semibold text-indigo-600 uppercase tracking-wider">Application Reference ID</p>
+                            <p className="text-xl font-black text-indigo-900 font-mono mt-0.5">APP-{submittedDraftId}</p>
+                            <p className="text-[11px] text-indigo-700 mt-1">Please note this ID for future reference and office verification.</p>
+                        </div>
+                    )}
+                    <div className="space-y-3">
+                        <button
+                            type="button"
+                            onClick={() => handleDownloadReport(submittedDraftId)}
+                            disabled={downloadingReport}
+                            className="w-full bg-emerald-600 text-white font-bold py-3 rounded-lg hover:bg-emerald-700 transition-colors inline-flex items-center justify-center gap-2 disabled:bg-slate-300 cursor-pointer"
+                        >
+                            {downloadingReport ? (
+                                <>
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                    Generating Report...
+                                </>
+                            ) : (
+                                <>
+                                    <Download className="w-4 h-4" />
+                                    Download Admission Report (PDF)
+                                </>
+                            )}
+                        </button>
+                        <button onClick={() => window.location.reload()} className="w-full bg-indigo-600 text-white font-bold py-3 rounded-lg hover:bg-indigo-700 transition-colors cursor-pointer">Submit Another Form</button>
+                    </div>
                 </div>
             </div>
             </>
@@ -724,11 +881,60 @@ const AdmissionPage = () => {
                         </div>
                     </div>
 
+                    {/* 8. Mandatory Report Download Before Final Submit */}
+                    <div className={`mt-6 rounded-2xl shadow-sm border p-6 transition-colors ${hasDownloadedReport ? 'bg-emerald-50/70 border-emerald-200' : 'bg-indigo-50/70 border-indigo-200'}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                    <FileText className={`w-5 h-5 ${hasDownloadedReport ? 'text-emerald-600' : 'text-indigo-600'}`} />
+                                    <h2 className="text-sm font-black text-slate-900 uppercase tracking-wider">
+                                        Official Admission Report (PDF)
+                                    </h2>
+                                    {hasDownloadedReport && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                            Downloaded
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                                    {hasDownloadedReport
+                                        ? 'Your 1-page printable Admission Report PDF has been downloaded. Keep a printout to submit at the college office, and click "Confirm & Submit Application" below.'
+                                        : 'You must download your 1-page printable Admission Report PDF before confirming submission. You will need a printout of this report for college office verification.'}
+                                </p>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => handleDownloadReport()}
+                                disabled={downloadingReport}
+                                className={`shrink-0 px-6 py-3 rounded-xl text-sm font-black uppercase tracking-wider shadow-md hover:shadow-lg transition-all duration-200 inline-flex items-center justify-center gap-2 cursor-pointer disabled:bg-slate-300 disabled:cursor-not-allowed ${
+                                    hasDownloadedReport
+                                        ? 'bg-white border-2 border-emerald-600 text-emerald-700 hover:bg-emerald-50'
+                                        : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                }`}
+                            >
+                                {downloadingReport ? (
+                                    <>
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                        Generating PDF...
+                                    </>
+                                ) : (
+                                    <>
+                                        <Download className="w-4 h-4" />
+                                        {hasDownloadedReport ? 'Download Report Again' : 'Download Report'}
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </div>
+
                     {/* Bottom Action Controls */}
-                    <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                         <button
                             type="button"
                             onClick={() => {
+                                setHasDownloadedReport(false);
                                 setIsReviewMode(false);
                                 smoothScrollToTop({ behavior: 'smooth' });
                             }}
@@ -738,24 +944,32 @@ const AdmissionPage = () => {
                             Edit Information
                         </button>
 
-                        <button
-                            type="button"
-                            onClick={handleFinalSubmit}
-                            disabled={loading}
-                            className="w-full sm:w-auto px-8 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-black uppercase tracking-wider shadow-lg hover:shadow-xl transition-all duration-200 inline-flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:cursor-not-allowed cursor-pointer"
-                        >
-                            {loading ? (
-                                <>
-                                    <Loader2 className="w-5 h-5 animate-spin" />
-                                    Submitting Application...
-                                </>
-                            ) : (
-                                <>
-                                    <CheckCircle2 className="w-5 h-5" />
-                                    Confirm & Submit Application
-                                </>
+                        <div className="w-full sm:w-auto flex flex-col items-stretch sm:items-end gap-1.5">
+                            <button
+                                type="button"
+                                onClick={handleFinalSubmit}
+                                disabled={loading || !hasDownloadedReport}
+                                title={!hasDownloadedReport ? 'Please download your Admission Report PDF first' : undefined}
+                                className="w-full sm:w-auto px-8 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-black uppercase tracking-wider shadow-lg hover:shadow-xl transition-all duration-200 inline-flex items-center justify-center gap-2 disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed cursor-pointer"
+                            >
+                                {loading ? (
+                                    <>
+                                        <Loader2 className="w-5 h-5 animate-spin" />
+                                        Submitting Application...
+                                    </>
+                                ) : (
+                                    <>
+                                        <CheckCircle2 className="w-5 h-5" />
+                                        Confirm & Submit Application
+                                    </>
+                                )}
+                            </button>
+                            {!hasDownloadedReport && (
+                                <span className="text-[11px] font-semibold text-amber-700 text-center sm:text-right">
+                                    Download the Admission Report PDF above to unlock submission.
+                                </span>
                             )}
-                        </button>
+                        </div>
                     </div>
                 </div>
             </div>

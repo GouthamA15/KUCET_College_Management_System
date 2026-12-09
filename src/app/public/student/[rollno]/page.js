@@ -5,8 +5,6 @@ import {
   Building2, 
   Calendar, 
   GraduationCap, 
-  User, 
-  Phone, 
   CheckCircle2, 
   AlertCircle 
 } from 'lucide-react';
@@ -19,11 +17,9 @@ import {
 } from '@/lib/rollNumber';
 import { db } from '@/db';
 import { 
-  students as studentsTable, 
-  studentPersonalDetails 
+  students as studentsTable
 } from '@/db/schema';
 import { eq, and, ne } from 'drizzle-orm';
-import { decrypt } from '@/lib/encryption';
 
 const BRANCH_FULL_NAMES = {
   CSE: 'Computer Science & Engineering',
@@ -34,23 +30,6 @@ const BRANCH_FULL_NAMES = {
   IT: 'Information Technology',
   MECH: 'Mechanical Engineering',
 };
-
-function maskPhoneNumber(phone) {
-  if (!phone || typeof phone !== 'string') return '******0000';
-  const clean = phone.trim();
-  let decryptedPhone = clean;
-  if (clean.split(':').length === 3) {
-    try {
-      decryptedPhone = decrypt(clean);
-    } catch {
-      return '******0000';
-    }
-  }
-  const digits = String(decryptedPhone).replace(/\D/g, '');
-  if (digits.length < 4) return '******0000';
-  const last4 = digits.slice(-4);
-  return `******${last4}`;
-}
 
 export async function generateMetadata({ params }) {
   const resolvedParams = await params;
@@ -100,13 +79,10 @@ export default async function PublicStudentVerificationPage({ params }) {
         id: studentsTable.id,
         roll_no: studentsTable.roll_no,
         name: studentsTable.name,
-        mobile: studentsTable.mobile,
         student_status: studentsTable.student_status,
         academic_status: studentsTable.academic_status,
-        father_name: studentPersonalDetails.father_name,
       })
       .from(studentsTable)
-      .leftJoin(studentPersonalDetails, eq(studentsTable.id, studentPersonalDetails.student_id))
       .where(
         and(
           eq(studentsTable.roll_no, cleanRoll),
@@ -154,7 +130,6 @@ export default async function PublicStudentVerificationPage({ params }) {
   const branchFullName = BRANCH_FULL_NAMES[branch] || branch;
   const academicYear = getBatchFromRoll(cleanRoll) || '';
   const admissionYear = getEntryYearFromRoll(cleanRoll) || '';
-  const maskedMobile = maskPhoneNumber(studentData.mobile);
 
   return (
     <div className="min-h-screen bg-slate-50/70 py-8 px-4 sm:px-6 lg:px-8 font-sans flex flex-col justify-between">
@@ -222,16 +197,6 @@ export default async function PublicStudentVerificationPage({ params }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-100">
                 <div className="flex items-center gap-2 text-slate-500 mb-1">
-                  <User className="w-3.5 h-3.5" />
-                  <span className="text-[10px] font-bold uppercase tracking-wider">Father&apos;s Name</span>
-                </div>
-                <p className="text-xs font-bold text-slate-900 uppercase">
-                  {studentData.father_name || 'N/A'}
-                </p>
-              </div>
-
-              <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-100">
-                <div className="flex items-center gap-2 text-slate-500 mb-1">
                   <GraduationCap className="w-3.5 h-3.5" />
                   <span className="text-[10px] font-bold uppercase tracking-wider">Department / Branch</span>
                 </div>
@@ -267,16 +232,6 @@ export default async function PublicStudentVerificationPage({ params }) {
                 </div>
                 <p className="text-xs font-bold text-slate-900">
                   {academicYear}
-                </p>
-              </div>
-
-              <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-100">
-                <div className="flex items-center gap-2 text-slate-500 mb-1">
-                  <Phone className="w-3.5 h-3.5" />
-                  <span className="text-[10px] font-bold uppercase tracking-wider">Verified Contact</span>
-                </div>
-                <p className="text-xs font-mono font-bold text-slate-900">
-                  {maskedMobile}
                 </p>
               </div>
             </div>

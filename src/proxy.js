@@ -3,6 +3,7 @@ import { jwtVerify } from 'jose';
 import { getDashboardPathByRole } from '@/lib/path-utils';
 import { parseSetCookieString } from '@/lib/parse-set-cookie';
 import { isTimeMachineEnabled, parseMockDateInput } from '@/lib/clock';
+import { generateCspNonce, buildCspHeader } from '@/lib/csp';
 
 async function verify(token, secret) {
   try {
@@ -162,6 +163,12 @@ export default async function proxy(request) {
   const requestId = request.headers.get('x-request-id') || `req_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`;
   requestHeaders.set('x-request-id', requestId);
 
+  // Per-request cryptographic nonce for strict CSP (no unsafe-inline / unsafe-eval in production)
+  const cspNonce = generateCspNonce();
+  const cspHeaderValue = buildCspHeader({ nonce: cspNonce });
+  requestHeaders.set('x-nonce', cspNonce);
+  requestHeaders.set('Content-Security-Policy', cspHeaderValue);
+
   // Time Machine Header Forwarding (Test / Dev only)
   if (isTimeMachineEnabled()) {
     const mockCookie = cookies.get('dev_mock_date');
@@ -255,14 +262,18 @@ export default async function proxy(request) {
   // Base response with updated requestHeaders
   let response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set('x-request-id', requestId);
+  response.headers.set('Content-Security-Policy', cspHeaderValue);
 
-  // Helper to ensure newly refreshed cookies are never dropped across 303 redirects or next responses
+  // Helper to ensure newly refreshed cookies & CSP headers are preserved across all responses
   const withCookies = (targetResponse) => {
+    targetResponse.headers.set('Content-Security-Policy', cspHeaderValue);
     if (adminRefreshed?.cookiesToSet) applyRefreshedCookies(targetResponse, adminRefreshed.cookiesToSet);
     if (staffRefreshed?.cookiesToSet) applyRefreshedCookies(targetResponse, staffRefreshed.cookiesToSet);
     if (studentRefreshed?.cookiesToSet) applyRefreshedCookies(targetResponse, studentRefreshed.cookiesToSet);
     return targetResponse;
   };
+
+  const unauthorizedWithHeaders = () => withCookies(handleUnauthorized(request));
 
   withCookies(response);
 
@@ -282,29 +293,29 @@ export default async function proxy(request) {
 
   // ─── Protect API Routes ───────────────────────────────────────────────────
   if (pathname.startsWith('/api/admin')) {
-    if (!adminPayload) return handleUnauthorized(request);
+    if (!adminPayload) return unauthorizedWithHeaders();
   } else if (pathname.startsWith('/api/staff')) {
     if (pathname.startsWith('/api/staff/academic-calendar') || pathname.startsWith('/api/staff/semesters') || pathname.startsWith('/api/staff/id-cards') || pathname.startsWith('/api/staff/admission/id-cards') || pathname.startsWith('/api/staff/admission/bridge') || pathname.startsWith('/api/staff/internship')) {
        // These endpoints are shared with Admin for management
-       if (!adminPayload && !staffPayload) return handleUnauthorized(request);
+       if (!adminPayload && !staffPayload) return unauthorizedWithHeaders();
     } else {
-       if (!staffPayload) return handleUnauthorized(request);
+       if (!staffPayload) return unauthorizedWithHeaders();
     }
   }
 
   // ─── Protect UI Routes ────────────────────────────────────────────────────
   if (pathname.startsWith('/admin')) {
-    if (!adminPayload) return handleUnauthorized(request);
+    if (!adminPayload) return unauthorizedWithHeaders();
     if (pathname === '/admin') return withCookies(NextResponse.redirect(new URL('/admin/dashboard', request.url), 303));
   } else if (pathname === '/staff' || pathname.startsWith('/staff/')) {
     // Academic calendar can be accessed by Admin or HOD (Faculty)
     if (pathname.startsWith('/staff/academic-calendar')) {
-      if (!adminPayload && !staffPayload) return handleUnauthorized(request);
+      if (!adminPayload && !staffPayload) return unauthorizedWithHeaders();
       if (staffPayload && staffPayload.role !== 'faculty') {
         return withCookies(NextResponse.redirect(new URL(getDashboardPathByRole(staffPayload.role), request.url), 303));
       }
     } else {
-      if (!staffPayload) return handleUnauthorized(request);
+      if (!staffPayload) return unauthorizedWithHeaders();
       if (pathname === '/staff') {
         const dashboard = getDashboardPathByRole(staffPayload.role);
         return withCookies(NextResponse.redirect(new URL(dashboard, request.url), 303));
@@ -317,7 +328,7 @@ export default async function proxy(request) {
       if (pathname.startsWith('/staff/internship') && (staffPayload.role !== 'faculty' || (!staffPayload.is_internship_coordinator && !staffPayload.is_principal))) return withCookies(NextResponse.redirect(new URL(getDashboardPathByRole(staffPayload.role), request.url), 303));
     }
   } else if (pathname.startsWith('/student')) {
-    if (!studentPayload) return handleUnauthorized(request);
+    if (!studentPayload) return unauthorizedWithHeaders();
     const isVerified = studentPayload.is_email_verified && studentPayload.has_password_set;
     const allowedForUnverified =
       pathname === '/student' ||
@@ -333,6 +344,6 @@ export default async function proxy(request) {
 
 export const config = {
   matcher: [
-    '/((?!api/auth|api/public|api/dev|api/verify|api/health|_next/static|_next/image|favicon.ico|sw.js|manifest.json|manifest.webmanifest|robots.txt|sitemap.xml|offline|assets|screenshots).*)',
+    '/((?!api/auth|api/public|api/dev|api/verify|api/health|_next/static|_next/image|favicon.ico|sw.js|manifest.json|manifest.webmanifest|robots.txt|sitemap.xml|assets|screenshots).*)',
   ],
 };

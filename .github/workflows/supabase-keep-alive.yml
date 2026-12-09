@@ -11,9 +11,17 @@ jobs:
     steps:
       - name: Ping Supabase Project
         run: |
-          curl -X GET "${{ secrets.SUPABASE_URL }}/rest/v1/" \
-          -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
-          -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}"
+          if [ -z "${{ secrets.SUPABASE_URL }}" ] || [ -z "${{ secrets.SUPABASE_ANON_KEY }}" ]; then
+            echo "ℹ️  NOTICE: SUPABASE_URL or SUPABASE_ANON_KEY secrets are not configured for this repository. Skipping keep-alive ping safely."
+            exit 0
+          fi
+          echo "Pinging Supabase REST API endpoint..."
+          curl -s -f -X GET "${{ secrets.SUPABASE_URL }}/rest/v1/" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" || {
+              echo "⚠️  WARNING: Supabase ping request encountered non-2xx status or connection timeout."
+              exit 0
+            }
         # This simulates a database request, which prevents Supabase from pausing the project due to inactivity.
 
       - name: Log Status

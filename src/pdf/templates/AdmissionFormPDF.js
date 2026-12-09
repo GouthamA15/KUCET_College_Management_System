@@ -1,13 +1,15 @@
 /* eslint-disable jsx-a11y/alt-text */
 import React from 'react';
-import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer';
+import { Document, Page, Text, View, StyleSheet, Image, Svg, Path } from '@react-pdf/renderer';
+import QRCode from 'qrcode';
+import { getAdmissionFormUrl } from '@/lib/admission-qr';
 
 const styles = StyleSheet.create({
   page: {
-    paddingTop: 12,
+    paddingTop: 18,
     paddingBottom: 12,
     paddingHorizontal: 18,
-    fontSize: 9.5,
+    fontSize: 9.2,
     fontFamily: 'Times-Roman',
     color: '#000000',
     backgroundColor: '#ffffff',
@@ -16,32 +18,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: 3,
+    marginBottom: 4,
   },
   logoCol: {
-    width: 68,
+    width: 82,
     alignItems: 'center',
     justifyContent: 'flex-start',
   },
   logo: {
-    width: 52,
-    height: 52,
+    width: 48,
+    height: 48,
     objectFit: 'contain',
   },
   formNoRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
+    justifyContent: 'flex-start',
     marginTop: 4,
     width: '100%',
   },
   formNoLabel: {
     fontFamily: 'Times-Bold',
-    fontSize: 10,
+    fontSize: 8.5,
   },
   formNoValue: {
-    fontFamily: 'Times-Roman',
-    fontSize: 10,
-    marginLeft: 3,
+    fontFamily: 'Times-Bold',
+    fontSize: 8.5,
+    marginLeft: 2,
   },
   centerCol: {
     flex: 1,
@@ -66,7 +69,7 @@ const styles = StyleSheet.create({
     fontFamily: 'Times-Bold',
     textAlign: 'center',
     textDecoration: 'underline',
-    marginTop: 3,
+    marginTop: 2.5,
   },
   academicYear: {
     fontSize: 10,
@@ -82,12 +85,12 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   photoBoxCol: {
-    width: 90,
+    width: 88,
     alignItems: 'center',
   },
   photoBox: {
-    width: 86,
-    height: 98,
+    width: 84,
+    height: 88,
     borderWidth: 0.9,
     borderColor: '#000000',
     borderStyle: 'solid',
@@ -106,12 +109,20 @@ const styles = StyleSheet.create({
   photoSignatureDivider: {
     borderTopWidth: 0.9,
     borderTopColor: '#000000',
-    height: 22,
+    height: 20,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 2,
+    paddingVertical: 1,
+    overflow: 'hidden',
+  },
+  signatureImage: {
+    width: '100%',
+    height: '100%',
+    objectFit: 'contain',
   },
   photoBoxCaption: {
-    fontSize: 7.6,
+    fontSize: 7.5,
     fontFamily: 'Times-Roman',
     textAlign: 'center',
     marginTop: 1.5,
@@ -122,13 +133,13 @@ const styles = StyleSheet.create({
     borderWidth: 0.9,
     borderColor: '#000000',
     borderStyle: 'solid',
-    marginTop: 2,
+    marginTop: 1.5,
   },
   row: {
     flexDirection: 'row',
     borderBottomWidth: 0.9,
     borderBottomColor: '#000000',
-    minHeight: 17,
+    minHeight: 15.2,
     alignItems: 'stretch',
   },
   lastRow: {
@@ -144,7 +155,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   colNoText: {
-    fontSize: 9.5,
+    fontSize: 9.4,
     fontFamily: 'Times-Roman',
     textAlign: 'center',
   },
@@ -157,14 +168,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   colLabelText: {
-    fontSize: 9.5,
+    fontSize: 9.4,
     fontFamily: 'Times-Roman',
-    lineHeight: 1.1,
+    lineHeight: 1.08,
   },
   colLabelBold: {
-    fontSize: 9.5,
+    fontSize: 9.4,
     fontFamily: 'Times-Bold',
-    lineHeight: 1.1,
+    lineHeight: 1.08,
   },
   colValue: {
     flex: 1,
@@ -173,9 +184,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   colValueText: {
-    fontSize: 9.5,
+    fontSize: 9.4,
     fontFamily: 'Times-Roman',
-    lineHeight: 1.1,
+    lineHeight: 1.08,
   },
 
   // Split row for identification marks
@@ -185,7 +196,7 @@ const styles = StyleSheet.create({
   idMarkRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 16,
+    height: 14.8,
     paddingHorizontal: 4,
   },
   idMarkRowTop: {
@@ -199,7 +210,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0.9,
     borderBottomColor: '#000000',
     backgroundColor: '#ffffff',
-    minHeight: 17,
+    minHeight: 15.2,
     alignItems: 'stretch',
   },
   feeColName: {
@@ -254,10 +265,10 @@ const styles = StyleSheet.create({
   addressHeaderRow: {
     borderBottomWidth: 0.9,
     borderBottomColor: '#000000',
-    paddingVertical: 1.5,
+    paddingVertical: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 17.5,
+    minHeight: 16,
   },
   addressHeaderText: {
     fontSize: 10,
@@ -268,7 +279,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderBottomWidth: 0.9,
     borderBottomColor: '#000000',
-    minHeight: 16.5,
+    minHeight: 15.2,
     alignItems: 'stretch',
   },
   addressColDummy1: {
@@ -299,16 +310,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderBottomWidth: 0.9,
     borderBottomColor: '#000000',
-    height: 16.5,
+    minHeight: 13.5,
+    paddingVertical: 1,
     alignItems: 'center',
   },
   addressLineText: {
-    fontSize: 8.8,
+    fontSize: 8.4,
     fontFamily: 'Times-Roman',
+    lineHeight: 1.08,
     paddingHorizontal: 4,
   },
 
-  // Footer
+  // Footer with centered dynamic QR code
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -316,13 +329,64 @@ const styles = StyleSheet.create({
     marginTop: 6,
     paddingHorizontal: 4,
   },
+  footerSideLeft: {
+    flex: 1,
+    alignItems: 'flex-start',
+    justifyContent: 'flex-end',
+  },
+  footerSideRight: {
+    flex: 1,
+    alignItems: 'flex-end',
+    justifyContent: 'flex-end',
+  },
+  footerQrCenter: {
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 8,
+  },
+  qrImage: {
+    width: 56,
+    height: 56,
+    objectFit: 'contain',
+  },
+  qrCaption: {
+    fontSize: 7.5,
+    fontFamily: 'Times-Bold',
+    textAlign: 'center',
+    marginTop: 1.5,
+  },
   footerText: {
     fontSize: 10,
     fontFamily: 'Times-Roman',
   },
 });
 
-export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
+/**
+ * Synchronous crisp SVG vector fallback QR code when a pre-rendered PNG Data URL
+ * is not passed directly into the PDF template.
+ */
+function VectorQrFallback({ value, size = 62 }) {
+  const qr = QRCode.create(value, { errorCorrectionLevel: 'M' });
+  const count = qr.modules.size;
+  const data = qr.modules.data;
+  const commands = [];
+
+  for (let r = 0; r < count; r += 1) {
+    for (let c = 0; c < count; c += 1) {
+      if (data[r * count + c]) {
+        commands.push(`M${c} ${r}h1v1h-1z`);
+      }
+    }
+  }
+
+  return (
+    <Svg width={size} height={size} viewBox={`-1 -1 ${count + 2} ${count + 2}`}>
+      <Path d={commands.join('')} fill="#000000" />
+    </Svg>
+  );
+}
+
+export default function AdmissionFormPDF({ data = {}, logoUrl = null, qrCodeUrl = null, admissionUrl = null }) {
   // Parse identification marks if passed as a single string
   let idMark1 = data.identification_mark_1 || '';
   let idMark2 = data.identification_mark_2 || '';
@@ -361,6 +425,8 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
     ? `Academic Year - ${data.academic_year}` 
     : 'Academic Year - 202    - 202   ';
 
+  const resolvedAdmissionUrl = admissionUrl || getAdmissionFormUrl();
+
   return (
     <Document>
       <Page size="A4" style={styles.page}>
@@ -369,7 +435,7 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
           <View style={styles.logoCol}>
             {logoUrl ? <Image src={logoUrl} style={styles.logo} /> : null}
             <View style={styles.formNoRow}>
-              <Text style={styles.formNoLabel}>No.</Text>
+              <Text style={styles.formNoLabel}>No.:</Text>
               {data.admission_no ? (
                 <Text style={styles.formNoValue}>{data.admission_no}</Text>
               ) : null}
@@ -389,7 +455,9 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
               <View style={styles.photoInnerSlot}>
                 {data.photo ? <Image src={data.photo} style={styles.photoImage} /> : null}
               </View>
-              <View style={styles.photoSignatureDivider} />
+              <View style={styles.photoSignatureDivider}>
+                {data.signature ? <Image src={data.signature} style={styles.signatureImage} /> : null}
+              </View>
             </View>
             <Text style={styles.photoBoxCaption}>Signature of the Student</Text>
           </View>
@@ -398,7 +466,7 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
         {/* Main Form Table */}
         <View style={styles.table}>
           {/* Row 1 */}
-          <View style={[styles.row, { minHeight: 24 }]}>
+          <View style={[styles.row, { minHeight: 23 }]}>
             <View style={styles.colNo}><Text style={styles.colNoText}>1.</Text></View>
             <View style={styles.colLabel}>
               <Text style={styles.colLabelText}>For Admission into I / II - Year B. Tech /</Text>
@@ -491,7 +559,7 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
           </View>
 
           {/* Row 11 */}
-          <View style={[styles.row, { minHeight: 24 }]}>
+          <View style={[styles.row, { minHeight: 23 }]}>
             <View style={styles.colNo}><Text style={styles.colNoText}>11.</Text></View>
             <View style={styles.colLabel}>
               <Text style={styles.colLabelText}>Category : OC / BC-A / BC-B / BC-C /</Text>
@@ -505,7 +573,7 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
           {/* Row 12 */}
           <View style={styles.row}>
             <View style={styles.colNo}><Text style={styles.colNoText}>12.</Text></View>
-            <View style={styles.colLabel}><Text style={styles.colLabelBold}>Sub Caste</Text></View>
+            <View style={styles.colLabel}><Text style={styles.colLabelText}>Sub Caste</Text></View>
             <View style={styles.colValue}>
               <Text style={styles.colValueText}>{data.sub_caste || ''}</Text>
             </View>
@@ -593,7 +661,7 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
           </View>
 
           {/* Row 22 */}
-          <View style={[styles.row, { minHeight: 32 }]}>
+          <View style={[styles.row, { minHeight: 30.4 }]}>
             <View style={styles.colNo}><Text style={styles.colNoText}>22.</Text></View>
             <View style={styles.colLabel}><Text style={styles.colLabelText}>Identification Marks</Text></View>
             <View style={[styles.colValue, { paddingVertical: 0, paddingHorizontal: 0 }]}>
@@ -636,7 +704,7 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
           </View>
 
           {/* Row 26 */}
-          <View style={[styles.row, { minHeight: 24 }]}>
+          <View style={[styles.row, { minHeight: 23 }]}>
             <View style={styles.colNo}><Text style={styles.colNoText}>26.</Text></View>
             <View style={styles.colLabel}>
               <Text style={styles.colLabelText}>Whether you come Under Fee-Reimbursement Category :</Text>
@@ -736,10 +804,24 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null }) {
           </View>
         </View>
 
-        {/* Footer */}
+        {/* Footer with Date (Left), Dynamic Online Admission QR Code (Center), Signature (Right) */}
         <View style={styles.footerRow}>
-          <Text style={styles.footerText}>Date{data.date ? `: ${data.date}` : ''}</Text>
-          <Text style={styles.footerText}>Signature of the Student</Text>
+          <View style={styles.footerSideLeft}>
+            <Text style={styles.footerText}>Date{data.date ? `: ${data.date}` : ''}</Text>
+          </View>
+
+          <View style={styles.footerQrCenter}>
+            {qrCodeUrl ? (
+              <Image src={qrCodeUrl} style={styles.qrImage} />
+            ) : (
+              <VectorQrFallback value={resolvedAdmissionUrl} size={56} />
+            )}
+            <Text style={styles.qrCaption}>Scan for Online Admission</Text>
+          </View>
+
+          <View style={styles.footerSideRight}>
+            <Text style={styles.footerText}>Signature of the Student</Text>
+          </View>
         </View>
       </Page>
     </Document>

@@ -44,7 +44,7 @@ export async function POST(req) {
     const identifier = `admission:${cleanEmail}`;
 
     // 1. Rate limit verification attempts (Max 5 attempts per 10 min to prevent brute force)
-    const rateCheck = await checkRateLimit(`admission_verify_attempt:${cleanEmail}`, 5, 600);
+    const rateCheck = await checkRateLimit(`admission_verify_attempt:${cleanEmail}`, 5, 600, { failClosed: true });
     if (!rateCheck.success) {
       return apiError('Too many failed verification attempts. Please request a new verification code.', 429);
     }

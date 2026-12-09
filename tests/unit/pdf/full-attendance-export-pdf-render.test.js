@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import React from 'react';
 import { pdf } from '@react-pdf/renderer';
 import FullAttendanceExportPDF from '@/pdf/templates/FullAttendanceExportPDF';
+import FullAttendanceSessionPDF from '@/pdf/templates/FullAttendanceSessionPDF';
 import AttendanceSessionPDF from '@/pdf/templates/AttendanceSessionPDF';
 import { execSync } from 'child_process';
 import fs from 'fs';
@@ -162,7 +163,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       return acc;
     }, {});
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'CSE',
       semester: 5,
       subjectCode: 'CS301',
@@ -229,7 +230,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       return acc;
     }, {});
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'CSE',
       semester: 3,
       subjectCode: 'CS201',
@@ -280,8 +281,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       return acc;
     }, {});
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
-      branch: 'ECE',
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       semester: 3,
       subjectCode: 'EC201',
       subjectName: 'Signals & Systems',
@@ -328,7 +328,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       }, {}),
     }));
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'CSE',
       semester: 1,
       subjectCode: 'CS101',
@@ -358,7 +358,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       { student_id: 1, roll_no: '24567T0901', name: 'Student 1', totalPresent: 0, totalAbsent: 0, percentage: 0, records: {} }
     ];
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'CSE',
       semester: 1,
       subjectCode: 'CS101',
@@ -396,7 +396,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       records: { '2026-09-01__1': i % 4 === 0 ? 'ABSENT' : 'PRESENT' },
     }));
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'CSE',
       semester: 5,
       subjectCode: 'CS501',
@@ -449,7 +449,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
     }));
     const all75 = [...regular, ...lateral];
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'CSE',
       semester: 5,
       subjectCode: 'CS502L',
@@ -499,7 +499,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       },
     }));
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'MECH',
       semester: 4,
       subjectCode: 'ME401',
@@ -543,7 +543,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       }, {}),
     }));
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'EEE',
       semester: 3,
       subjectCode: 'EE301',
@@ -592,7 +592,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       }, {}),
     }));
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'CSE',
       semester: 1,
       subjectCode: 'CS102',
@@ -699,7 +699,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       return acc;
     }, {});
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'EEE',
       semester: 5,
       subjectCode: 'EE501',
@@ -752,7 +752,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       records: sessions.reduce((acc, s) => { acc[s.key] = 'PRESENT'; return acc; }, {}),
     }));
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'MECH',
       semester: 4,
       subjectCode: 'ME401',
@@ -797,7 +797,7 @@ describe('Full Attendance Export PDF Template Rendering Pipeline', () => {
       records: sessions.reduce((acc, s) => { acc[s.key] = 'PRESENT'; return acc; }, {}),
     }));
 
-    const doc = React.createElement(FullAttendanceExportPDF, {
+    const doc = React.createElement(FullAttendanceSessionPDF, {
       branch: 'CSE',
       semester: 6,
       subjectCode: 'CS601',
