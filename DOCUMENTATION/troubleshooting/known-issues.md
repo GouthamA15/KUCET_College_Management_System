@@ -64,6 +64,8 @@ To ensure operational stability, the system enforces the following quantitative 
 | **AUD-009** | Migration `0040` Pending on Live Production / Staging Databases | Database / Deployment | Medium | P1 | **Open (Deployment Prerequisite)** | `drizzle/0040_proxy_attendance_review.sql`, `src/app/api/student/attendance/verify/route.js` |
 | **AUD-010** | Mandatory Report Download Gate Can Block Admission Submission on Download Failure | Component / UX | Medium | P2 | **Accepted / Verified** | `src/app/admission/page.js`, `src/app/api/public/admission/report/pdf/route.js` |
 | **AUD-011** | Dynamic `headers()` in `RootLayout` & Unbounded `ArchiveService` `UNION` Counts | Scalability / Performance | Low | P2 | **Accepted / Needs Prod Benchmark** | `src/app/layout.js`, `src/services/archive/ArchiveService.js` |
+| **CI-NODE20** | `archive-counts.test.js` Imported `node:sqlite` (Unsupported on CI Node `20.x`) | CI / Test Compatibility | High | P0 | **Resolved** | `tests/unit/archive-counts.test.js` |
+| **CI-PW-ADM** | `tests/admission.spec.js` Omitted Mandatory PDF Download Before Confirm & Submit | Test / E2E Regression | High | P0 | **Resolved** | `tests/admission.spec.js`, `src/app/admission/page.js` |
 
 ### 4.2 Detailed Evidence & Remediation Specifications
 

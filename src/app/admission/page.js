@@ -549,7 +549,21 @@ const AdmissionPage = () => {
                 throw new Error(errMsg);
             }
 
+            const contentType = (res.headers.get('content-type') || '').toLowerCase();
+            if (!contentType.includes('application/pdf')) {
+                throw new Error('Server returned an unexpected non-PDF response.');
+            }
+
             const blob = await res.blob();
+            if (!blob || blob.size < 5) {
+                throw new Error('Generated Admission Report PDF was empty.');
+            }
+            const headerBytes = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+            const headerStr = String.fromCharCode(...headerBytes);
+            if (headerStr !== '%PDF-') {
+                throw new Error('Generated file is not a valid PDF document.');
+            }
+
             const safeName = (form.name || 'STUDENT')
                 .trim()
                 .replace(/[^a-zA-Z0-9_-]+/g, '_')
@@ -558,13 +572,19 @@ const AdmissionPage = () => {
             const filename = `KUCET_Admission_Report_${safeName}.pdf`;
 
             const url = window.URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = filename;
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+            const isIos = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
+            if (isIos) {
+                window.open(url, '_blank', 'noopener,noreferrer');
+            } else {
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                link.rel = 'noopener noreferrer';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+            }
+            setTimeout(() => window.URL.revokeObjectURL(url), 5000);
 
             setHasDownloadedReport(true);
             toast.success('Admission Report downloaded! You can now confirm & submit.', { id: toastId });
