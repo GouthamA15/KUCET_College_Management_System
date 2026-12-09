@@ -29,10 +29,19 @@ export async function GET(_request) {
   }
 }
 
+export const SUBJECT_REQUESTS_DISABLED = true;
+
 export async function POST(request) {
   try {
     const user = await getAuthUser('faculty');
     if (!user || (user.role !== 'faculty' && user.role !== 'admin')) return apiError('Unauthorized', 401);
+
+    if (SUBJECT_REQUESTS_DISABLED) {
+      return apiError(
+        'Subject request submissions are temporarily disabled. Please contact your HOD or coordinator.',
+        403
+      );
+    }
 
     const body = await request.json();
     const { subject_code, subject_name, branch, department_code, semester, academic_year } = body;

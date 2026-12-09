@@ -2,6 +2,7 @@ import React from 'react';
 import { NextResponse } from 'next/server';
 import { renderToBuffer } from '@react-pdf/renderer';
 import sharp from 'sharp';
+import { z } from 'zod';
 import AdmissionFormPDF from '@/pdf/templates/AdmissionFormPDF';
 import { apiError } from '@/lib/api-utils';
 import { formatDate } from '@/lib/date';
@@ -10,37 +11,118 @@ import { generateAdmissionQrDataUrl } from '@/lib/admission-qr';
 import { checkRateLimit, getTieredKey } from '@/lib/rate-limit';
 import logger from '@/lib/logger';
 
+const MAX_REQUEST_BYTES = 4 * 1024 * 1024; // 4 MB total JSON payload
+const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024; // 1.5 MB decoded image
+const MAX_IMAGE_DIMENSION = 4096;
+const MAX_IMAGE_PIXELS = 16_000_000;
+
+const optStr = (max = 200) => z.union([z.string().max(max), z.number(), z.null(), z.undefined()]).optional();
+
+const admissionReportSchema = z.object({
+  draftId: z.union([z.string().max(40), z.number().int().positive(), z.null(), z.undefined()]).optional(),
+  admission_year: optStr(40),
+  branch: optStr(120),
+  entrance_exam: optStr(60),
+  name: optStr(160),
+  father_name: optStr(160),
+  mother_name: optStr(160),
+  guardian_name: optStr(160),
+  dob: optStr(40),
+  gender: optStr(30),
+  nationality: optStr(60),
+  religion: optStr(60),
+  category: optStr(40),
+  sub_caste: optStr(80),
+  mother_tongue: optStr(60),
+  place_of_birth: optStr(120),
+  blood_group: optStr(20),
+  father_occupation: optStr(120),
+  annual_income: optStr(40),
+  aadhaar_no: optStr(30),
+  student_mobile: optStr(20),
+  guardian_mobile: optStr(20),
+  email: optStr(160),
+  identification_mark_1: optStr(200),
+  identification_mark_2: optStr(200),
+  seat_allotted_category: optStr(60),
+  exam_rank: optStr(30),
+  area_status: optStr(60),
+  fee_reimbursement: optStr(30),
+  is_current_same_as_permanent: z.boolean().optional(),
+  permanent_address: optStr(500),
+  contact_address: optStr(500),
+  perm_house_no: optStr(100),
+  perm_apartment: optStr(120),
+  perm_street: optStr(120),
+  perm_city: optStr(100),
+  perm_state: optStr(100),
+  perm_pincode: optStr(20),
+  perm_country: optStr(80),
+  curr_house_no: optStr(100),
+  curr_apartment: optStr(120),
+  curr_street: optStr(120),
+  curr_city: optStr(100),
+  curr_state: optStr(100),
+  curr_pincode: optStr(20),
+  curr_country: optStr(80),
+  pfp: z.union([z.string().max(2_400_000), z.null(), z.undefined()]).optional(),
+  signature: z.union([z.string().max(2_400_000), z.null(), z.undefined()]).optional(),
+});
+
+class ImageValidationError extends Error {
+  constructor(message) {
+    super(message);
+    this.statusCode = 400;
+  }
+}
+
 /**
- * Normalizes a base64 image data URI into a @react-pdf/renderer-compatible JPEG or PNG data URI.
- * Transcodes WebP or other formats using sharp, returning null on invalid input.
+ * Validates, bounds, and normalizes a base64 image data URI into a JPEG or PNG data URI.
+ * Always inspects actual image bytes via Sharp to prevent mime spoofing and decompression bombs.
  */
 async function normalizeDataUriForPdf(dataUri, format = 'jpeg') {
-  if (!dataUri || typeof dataUri !== 'string') return null;
+  if (dataUri === null || dataUri === undefined || dataUri === '') return null;
+  if (typeof dataUri !== 'string') {
+    throw new ImageValidationError('Invalid image format.');
+  }
   const trimmed = dataUri.trim();
-  if (!trimmed.startsWith('data:image/')) return null;
+  if (!trimmed) return null;
 
-  if (
-    (format === 'jpeg' && trimmed.startsWith('data:image/jpeg;base64,')) ||
-    (format === 'png' && trimmed.startsWith('data:image/png;base64,'))
-  ) {
-    return trimmed;
+  const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(trimmed);
+  if (!match) {
+    throw new ImageValidationError('Unsupported or malformed image data URI. Only JPEG, PNG, and WebP are allowed.');
+  }
+
+  const b64Payload = match[2].replace(/\s+/g, '');
+  if (b64Payload.length > Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 16) {
+    throw new ImageValidationError('Image exceeds maximum allowed size of 1.5 MB.');
+  }
+
+  const rawBuf = Buffer.from(b64Payload, 'base64');
+  if (rawBuf.length < 12 || rawBuf.length > MAX_IMAGE_BYTES) {
+    throw new ImageValidationError('Decoded image size is invalid or exceeds 1.5 MB.');
   }
 
   try {
-    const commaIdx = trimmed.indexOf(',');
-    if (commaIdx === -1) return null;
-    const rawBuf = Buffer.from(trimmed.slice(commaIdx + 1), 'base64');
-    if (rawBuf.length < 12) return null;
+    const instance = sharp(rawBuf, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: 'truncated' });
+    const meta = await instance.metadata();
+    if (!meta || !['jpeg', 'png', 'webp'].includes(meta.format)) {
+      throw new ImageValidationError('Image content does not match a supported format.');
+    }
+    if (!meta.width || !meta.height || meta.width > MAX_IMAGE_DIMENSION || meta.height > MAX_IMAGE_DIMENSION) {
+      throw new ImageValidationError('Image dimensions exceed maximum allowed bounds (4096x4096).');
+    }
 
     if (format === 'png') {
-      const pngBuf = await sharp(rawBuf).rotate().png().toBuffer();
+      const pngBuf = await instance.rotate().png().toBuffer();
       return `data:image/png;base64,${pngBuf.toString('base64')}`;
     }
-    const jpegBuf = await sharp(rawBuf).rotate().jpeg({ quality: 92, mozjpeg: true }).toBuffer();
+    const jpegBuf = await instance.rotate().jpeg({ quality: 92, mozjpeg: true }).toBuffer();
     return `data:image/jpeg;base64,${jpegBuf.toString('base64')}`;
   } catch (err) {
-    logger.warn({ err: err.message }, 'Failed to normalize image data URI for admission report PDF');
-    return null;
+    if (err instanceof ImageValidationError) throw err;
+    logger.warn({ err: err?.message }, 'Rejected invalid image data URI for admission report PDF');
+    throw new ImageValidationError('Invalid or corrupted image data.');
   }
 }
 
@@ -74,10 +156,31 @@ export async function POST(req) {
       return apiError('Too many report download requests. Please try again later.', 429);
     }
 
-    const body = await req.json();
-    if (!body || typeof body !== 'object') {
-      return apiError('Invalid request payload.', 400);
+    const contentLength = Number(req.headers.get('content-length') || 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+      return apiError('Request payload exceeds maximum allowed size.', 413);
     }
+
+    let rawJson;
+    if (typeof req.text === 'function') {
+      const rawText = await req.text();
+      if (Buffer.byteLength(rawText, 'utf8') > MAX_REQUEST_BYTES) {
+        return apiError('Request payload exceeds maximum allowed size.', 413);
+      }
+      try {
+        rawJson = JSON.parse(rawText);
+      } catch {
+        return apiError('Invalid JSON payload.', 400);
+      }
+    } else {
+      rawJson = await req.json().catch(() => null);
+    }
+
+    const parsed = admissionReportSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return apiError(parsed.error.issues?.[0]?.message || 'Invalid request payload.', 400);
+    }
+    const body = parsed.data;
 
     const [normalizedPhoto, normalizedSignature] = await Promise.all([
       normalizeDataUriForPdf(body.pfp, 'jpeg'),
@@ -159,7 +262,10 @@ export async function POST(req) {
       },
     });
   } catch (err) {
-    logger.error({ err }, 'Failed to generate student admission report PDF');
+    if (err instanceof ImageValidationError || err?.statusCode === 400) {
+      return apiError(err.message, 400);
+    }
+    logger.error({ err: err?.message }, 'Failed to generate student admission report PDF');
     return apiError('Failed to generate admission report PDF.', 500);
   }
 }

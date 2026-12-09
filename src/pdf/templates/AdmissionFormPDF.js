@@ -6,10 +6,10 @@ import { getAdmissionFormUrl } from '@/lib/admission-qr';
 
 const styles = StyleSheet.create({
   page: {
-    paddingTop: 26,
-    paddingBottom: 18,
+    paddingTop: 18,
+    paddingBottom: 12,
     paddingHorizontal: 18,
-    fontSize: 9.4,
+    fontSize: 9.2,
     fontFamily: 'Times-Roman',
     color: '#000000',
     backgroundColor: '#ffffff',
@@ -309,12 +309,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderBottomWidth: 0.9,
     borderBottomColor: '#000000',
-    height: 14.8,
+    minHeight: 13.5,
+    paddingVertical: 1,
     alignItems: 'center',
   },
   addressLineText: {
-    fontSize: 8.8,
+    fontSize: 8.4,
     fontFamily: 'Times-Roman',
+    lineHeight: 1.08,
     paddingHorizontal: 4,
   },
 
@@ -323,7 +325,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-end',
-    marginTop: 10,
+    marginTop: 6,
     paddingHorizontal: 4,
   },
   footerSideLeft: {
@@ -342,8 +344,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   qrImage: {
-    width: 62,
-    height: 62,
+    width: 56,
+    height: 56,
     objectFit: 'contain',
   },
   qrCaption: {
@@ -811,7 +813,7 @@ export default function AdmissionFormPDF({ data = {}, logoUrl = null, qrCodeUrl 
             {qrCodeUrl ? (
               <Image src={qrCodeUrl} style={styles.qrImage} />
             ) : (
-              <VectorQrFallback value={resolvedAdmissionUrl} size={62} />
+              <VectorQrFallback value={resolvedAdmissionUrl} size={56} />
             )}
             <Text style={styles.qrCaption}>Scan for Online Admission</Text>
           </View>

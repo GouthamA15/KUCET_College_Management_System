@@ -49,21 +49,21 @@ To ensure operational stability, the system enforces the following quantitative 
 
 *(Audited across commit range `4bf6fc09..1ba6f3af` on `testvanilla`)*
 
-### 4.1 Audit Issue Register
+### 4.1 Audit Issue Register (Updated Post-Remediation)
 
 | Issue ID | Title | Category | Severity | Priority | Status | Affected Module & Files |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **AUD-001** | Public Student SSR Page Still Exposes `father_name` & `maskedMobile` | Security | High | P1 | Confirmed | `src/app/public/student/[rollno]/page.js` |
-| **AUD-002** | `FullAttendanceExportPDF` Horizontal-Chunking Unit Tests Failing (4 tests) | Bug / Regression | High | P1 | Confirmed | `src/pdf/templates/FullAttendanceExportPDF.js`, `tests/unit/pdf/full-attendance-export-pdf-render.test.js` |
-| **AUD-003** | Unauthenticated Public PDF Endpoint Lacks Zod Validation & Payload/Image Bounds | Security / Performance | High | P1 | Confirmed | `src/app/api/public/admission/report/pdf/route.js` |
-| **AUD-004** | Spoofable `X-Forwarded-Host` `devOtp` Leak in Non-Production Builds | Security | Medium | P1 | Confirmed | `src/app/api/public/admission/email/send-otp/route.js` |
-| **AUD-005** | Faculty `Request Subjects` UI Disabled While Backend API Remains Active | Module / Architecture | Medium | P2 | Confirmed | `src/app/staff/faculty/academics/page.js`, `src/app/api/staff/faculty/interests/route.js` |
-| **AUD-006** | Proxy Review Atomic `UPDATE` Rejects `NULL` `review_status` Rows with `409` | Bug | Medium | P2 | Confirmed | `src/app/api/staff/faculty/attendance/proxy-reviews/route.js`, `src/components/staff/faculty/ProxyReviewPanel.js` |
-| **AUD-007** | Fragmented Documentation in Lowercase `docs/security/` vs `DOCUMENTATION/` | Architecture / Docs | Medium | P2 | Confirmed | `docs/security/*.md` |
-| **AUD-008** | Duplicated Institutional Logo Lookup in `admission-form-docx.js` | Architecture | Low | P3 | Confirmed | `src/lib/admission-form-docx.js` |
-| **AUD-009** | Migration `0040` Pending on Live Production / Staging Databases | Database / Deployment | Medium | P1 | Potential / Needs Verification | `drizzle/0040_proxy_attendance_review.sql`, `src/app/api/student/attendance/verify/route.js` |
-| **AUD-010** | Mandatory Report Download Gate Can Block Admission Submission on Download Failure | Component / UX | Medium | P2 | Potential / Needs Verification | `src/app/admission/page.js`, `src/app/api/public/admission/report/pdf/route.js` |
-| **AUD-011** | Dynamic `headers()` in `RootLayout` & Unbounded `ArchiveService` `UNION` Counts | Scalability / Performance | Low | P2 | Potential / Needs Verification | `src/app/layout.js`, `src/services/archive/ArchiveService.js` |
+| **AUD-001** | Public Student SSR Page Still Exposes `father_name` & `maskedMobile` | Security | High | P1 | **Resolved** | `src/app/public/student/[rollno]/page.js` |
+| **AUD-002** | `FullAttendanceExportPDF` Horizontal-Chunking Unit Tests Failing (4 tests) | Bug / Regression | High | P1 | **Resolved** | `src/pdf/templates/FullAttendanceSessionPDF.js`, `tests/unit/pdf/full-attendance-export-pdf-render.test.js` |
+| **AUD-003** | Unauthenticated Public PDF Endpoint Lacks Zod Validation & Payload/Image Bounds | Security / Performance | High | P1 | **Resolved** | `src/app/api/public/admission/report/pdf/route.js` |
+| **AUD-004** | Spoofable `X-Forwarded-Host` `devOtp` Leak in Non-Production Builds | Security | Medium | P1 | **Resolved** | `src/app/api/public/admission/email/send-otp/route.js` |
+| **AUD-005** | Faculty `Request Subjects` UI Disabled While Backend API Remains Active | Module / Architecture | Medium | P2 | **Resolved** | `src/app/staff/faculty/academics/page.js`, `src/app/api/staff/faculty/interests/route.js` |
+| **AUD-006** | Proxy Review Atomic `UPDATE` Rejects `NULL` `review_status` Rows with `409` | Bug | Medium | P2 | **Resolved** | `src/app/api/staff/faculty/attendance/proxy-reviews/route.js`, `src/components/staff/faculty/ProxyReviewPanel.js` |
+| **AUD-007** | Fragmented Documentation in Lowercase `docs/security/` vs `DOCUMENTATION/` | Architecture / Docs | Medium | P2 | **Cross-Linked** | `docs/security/*.md` |
+| **AUD-008** | Duplicated Institutional Logo Lookup in `admission-form-docx.js` | Architecture | Low | P3 | **Resolved** | `src/lib/admission-form-docx.js` |
+| **AUD-009** | Migration `0040` Pending on Live Production / Staging Databases | Database / Deployment | Medium | P1 | **Open (Deployment Prerequisite)** | `drizzle/0040_proxy_attendance_review.sql`, `src/app/api/student/attendance/verify/route.js` |
+| **AUD-010** | Mandatory Report Download Gate Can Block Admission Submission on Download Failure | Component / UX | Medium | P2 | **Accepted / Verified** | `src/app/admission/page.js`, `src/app/api/public/admission/report/pdf/route.js` |
+| **AUD-011** | Dynamic `headers()` in `RootLayout` & Unbounded `ArchiveService` `UNION` Counts | Scalability / Performance | Low | P2 | **Accepted / Needs Prod Benchmark** | `src/app/layout.js`, `src/services/archive/ArchiveService.js` |
 
 ### 4.2 Detailed Evidence & Remediation Specifications
 

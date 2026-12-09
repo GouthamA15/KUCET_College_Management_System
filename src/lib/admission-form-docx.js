@@ -1,6 +1,5 @@
-import fs from 'fs';
-import path from 'path';
 import PizZip from 'pizzip';
+import { getInstitutionalLogoBuffer } from '@/lib/institutional-logo';
 import { generateAdmissionQrBuffer } from '@/lib/admission-qr';
 
 function escapeXml(unsafe) {
@@ -34,18 +33,8 @@ function escapeXml(unsafe) {
 export async function generateAdmissionFormDocx(data = {}, options = {}) {
   const zip = new PizZip();
 
-  // Load official college logo
-  let logoBuf = null;
-  const candidateLogoPaths = [
-    path.join(process.cwd(), 'public/assets/ku-college-logo.png'),
-    path.join(process.cwd(), 'public/assets/ku-logo.png')
-  ];
-  for (const lp of candidateLogoPaths) {
-    if (fs.existsSync(lp)) {
-      logoBuf = fs.readFileSync(lp);
-      break;
-    }
-  }
+  // Load official college logo via shared institutional logo resolver
+  const logoBuf = getInstitutionalLogoBuffer();
 
   // Generate dynamic online admission QR code from environment domain
   let qrBuf = options.qrBuffer || null;

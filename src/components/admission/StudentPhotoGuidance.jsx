@@ -196,9 +196,6 @@ export function PhotoGuidanceGrid({ onOpenModal }) {
           )}
         </div>
 
-        {/* Physical ID Card Warning */}
-        <PhysicalIDCardWarning className="mt-4" />
-
         {/* Grid of 4 Examples */}
         <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Card 1: ACCEPTED / GOOD */}
@@ -306,6 +303,9 @@ export function PhotoGuidanceGrid({ onOpenModal }) {
             </article>
           ))}
         </div>
+
+        {/* Physical ID Card Warning */}
+        <PhysicalIDCardWarning className="mt-6" />
       </div>
     </section>
   );
@@ -409,14 +409,14 @@ export function PhotoExamplesCards({ className = '' }) {
 export function PhotoGuidanceSection({ warningNotice, className = '' }) {
   return (
     <div className={`space-y-6 ${className}`}>
-      {warningNotice || <PhysicalIDCardWarning />}
-      <PhotoGuidanceChecklist />
       <div>
         <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">
           Visual Reference Examples
         </h3>
         <PhotoExamplesCards />
       </div>
+      {warningNotice || <PhysicalIDCardWarning />}
+      <PhotoGuidanceChecklist />
     </div>
   );
 }
@@ -533,12 +533,6 @@ export function PhotoGuidanceModal({
 
         {/* Modal Scrollable Body */}
         <div className="p-5 sm:p-6 overflow-y-auto space-y-6 flex-1">
-          {/* Prominent Warning Callout */}
-          {warningNotice || <PhysicalIDCardWarning />}
-
-          {/* Quick Checklist */}
-          <PhotoGuidanceChecklist />
-
           {/* Detailed 4 Examples Grid */}
           <div>
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">
@@ -546,6 +540,12 @@ export function PhotoGuidanceModal({
             </h3>
             <PhotoExamplesCards />
           </div>
+
+          {/* Prominent Warning Callout */}
+          {warningNotice || <PhysicalIDCardWarning />}
+
+          {/* Quick Checklist */}
+          <PhotoGuidanceChecklist />
         </div>
 
         {/* Modal Footer Actions */}

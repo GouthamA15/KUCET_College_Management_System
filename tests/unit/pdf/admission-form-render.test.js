@@ -128,6 +128,59 @@ describe('Admission Form Digitalization Suite', () => {
     expect(pageMatches.length).toBe(1);
   });
 
+  it('renders long realistic admission record strictly on 1 A4 page without spilling', async () => {
+    const { url: admissionUrl, dataUrl: qrCodeUrl } = await generateAdmissionQrDataUrl('https://kucet.ac.in');
+    const longStudent = {
+      admission_no: 'APP-2026-88421',
+      academic_year: '2026 - 2027',
+      branch: 'Computer Science & Engineering (Data Science)',
+      qualifying_exam: 'TG EAPCET',
+      name: 'VENKATA NARASIMHA SUBRAMANYAM CHOWDARY',
+      father_name: 'SURYANARAYANA MURTHY PRASADA RAO',
+      mother_name: 'LAKSHMI PADMAVATHI DEVI PRASAD',
+      guardian_name: 'RAMESH BABU CHOWDARY',
+      date_of_birth: '29-02-2008',
+      gender: 'MALE',
+      nationality: 'Indian',
+      religion: 'Hindu',
+      category: 'BC-D',
+      sub_caste: 'Yadava / Golla',
+      mother_tongue: 'Telugu',
+      place_of_birth: 'Hanamkonda, Warangal Urban',
+      blood_group: 'AB+',
+      father_occupation: 'Senior Agricultural Extension Officer',
+      annual_income: '4,50,000',
+      aadhaar_no: '9876 5432 1098',
+      student_mobile: '9876543210',
+      guardian_mobile: '9876543211',
+      email: 'venkata.subramanyam.chowdary2026@example.com',
+      identification_mark_1: 'A prominent mole on the right side of the neck above the collarbone',
+      identification_mark_2: 'A small healed surgical scar on the left forearm near wrist',
+      seat_allotted_category: 'BC-D-GEN-OU',
+      exam_rank: '12458',
+      area_status: 'Local (OU Region)',
+      fee_reimbursement: 'YES',
+      convener_upit: 'UTR429018472910',
+      convener_date: '05-12-2026',
+      convener_amount: '35,000',
+      convener_bank: 'State Bank of India, KU Campus, SBIN0020263',
+      present_address: 'H.No. 11-24-108/A, Sri Sai Residency, Naimnagar, Hanamkonda, Warangal, Telangana - 506001',
+      permanent_address: 'H.No. 4-5-92, Main Road, Parkal Mandal, Warangal Rural District, Telangana - 506164',
+      date: '09-12-2026',
+    };
+
+    const element = React.createElement(AdmissionFormPDF, {
+      data: longStudent,
+      qrCodeUrl,
+      admissionUrl,
+    });
+    const buffer = await renderToBuffer(element);
+    const pdfStr = buffer.toString('binary');
+    const pageMatches = pdfStr.match(/\/Type\s*\/Page\b/g);
+    expect(pageMatches).not.toBeNull();
+    expect(pageMatches.length).toBe(1);
+  });
+
   it('generates a valid OpenXML Word document (.docx) with dynamic scannable QR and exact flush grid', async () => {
     process.env.NEXT_PUBLIC_BASE_URL = 'https://prod.kucet.ac.in';
 

@@ -19,9 +19,14 @@ export function maskEmail(email) {
 }
 
 function isLocalhostDev(req) {
-  if (process.env.NODE_ENV === 'production') return false;
-  const host = (req.headers.get('host') || req.headers.get('x-forwarded-host') || '').toLowerCase();
-  const hostname = host.replace(/^\[|\]$/g, '').split(':')[0];
+  if (process.env.NODE_ENV !== 'development') return false;
+  if (process.env.NEXT_PUBLIC_WORKING_ENV === 'staging') return false;
+  // Never trust X-Forwarded-Host for OTP disclosure; inspect direct Host header only
+  const host = (req.headers.get('host') || '').toLowerCase().trim();
+  if (!host) return false;
+  const hostname = host.startsWith('[')
+    ? host.slice(1, host.indexOf(']'))
+    : host.split(':')[0];
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
 }
 
@@ -160,7 +165,7 @@ export async function POST(req) {
     });
   } catch (error) {
     logger.error(error, '[ADMISSION_SEND_OTP_ERROR]');
-    if (process.env.NODE_ENV !== 'production') {
+    if (isLocalhostDev(req)) {
       const causeMsg = error?.cause?.message || error?.message || '';
       if (causeMsg.includes('Access denied') || error?.cause?.code === 'ER_ACCESS_DENIED_ERROR') {
         return apiError(

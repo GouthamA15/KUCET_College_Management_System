@@ -311,7 +311,7 @@ describe('Full Attendance Export API Suite (PDF & CSV)', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers.get('Content-Type')).toBe('application/pdf');
-      expect(res.headers.get('Content-Disposition')).toContain('attendance_register_CS301_CSE_Sem5.pdf');
+      expect(res.headers.get('Content-Disposition')).toContain('overall_attendance_CS301_CSE_Sem5.pdf');
 
       const buffer = await res.arrayBuffer();
       expect(buffer.byteLength).toBeGreaterThan(0);

@@ -10,7 +10,7 @@ import {
   students,
   staffAccounts
 } from '@/db/schema';
-import { eq, and, asc, desc, sql } from 'drizzle-orm';
+import { eq, and, asc, desc, sql, or, isNull } from 'drizzle-orm';
 import { apiResponse, apiError, getAuthUser, logAudit } from '@/lib/api-utils';
 import { z } from 'zod';
 import { Clock } from '@/lib/clock';
@@ -240,7 +240,7 @@ export async function POST(request) {
           and(
             eq(attendanceSessionLogs.id, log_id),
             eq(attendanceSessionLogs.status, 'SUSPICIOUS_PROXY'),
-            eq(attendanceSessionLogs.review_status, 'PENDING')
+            or(eq(attendanceSessionLogs.review_status, 'PENDING'), isNull(attendanceSessionLogs.review_status))
           )
         );
 

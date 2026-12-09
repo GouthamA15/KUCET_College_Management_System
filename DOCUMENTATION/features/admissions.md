@@ -455,21 +455,24 @@ Generates environment-aware QR codes pointing directly to `/admission`:
 ### 16.2 PDF & DOCX Form Templates
 - **PDF Template ([`AdmissionFormPDF.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/pdf/templates/AdmissionFormPDF.js))**:
   - Accepts `{ data, logoUrl, qrCodeUrl, admissionUrl }`.
-  - Renders `data.signature` inside the bottom divider slot of the top-right photo box (`photoSignatureDivider`) and embeds the dynamic QR code in the centered footer (`footerQrCenter`) with a `VectorQrFallback` SVG `<Path>` renderer if `qrCodeUrl` is omitted.
+  - Engineered to render on **strictly 1 A4 page** (`paddingTop: 18`, `paddingBottom: 12`, `minHeight: 13.5` wrapping address rows, `56x56` QR code) even with long realistic names, parent names, and 4-line addresses.
+  - Prioritizes **black-and-white grayscale printing** (`#000000` high-contrast typography and `0.9pt` `#000000` borders on `#ffffff` background, zero ink-heavy fills) while remaining crisp in color.
+  - Renders `data.signature` inside the bottom divider slot of the top-right photo box (`photoSignatureDivider`) and embeds the dynamic QR code in `footerQrCenter` with a `VectorQrFallback` SVG `<Path>` renderer if `qrCodeUrl` is omitted.
   - Consumed by `GET /api/staff/admission/admission-form/pdf` and `POST /api/public/admission/report/pdf`.
 - **DOCX Generator ([`admission-form-docx.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/lib/admission-form-docx.js))**:
   - Converted to `async function generateAdmissionFormDocx(data = {}, options = {})` returning `Promise<Buffer>`.
-  - Embeds `word/media/image2.png` (`rIdQr`) in the footer and adds `word/settings.xml` (`compatibilityMode="15"`, `dontUseHTMLParagraphAutoSpacing`) plus a 1pt trailing paragraph (`w:line="20"`) for single-page A4 Word/LibreOffice/Google Docs fidelity.
-  - Note: Currently reads `public/assets/ku-college-logo.png` / `ku-logo.png` directly via `fs.existsSync` instead of `getInstitutionalLogoBuffer()`.
+  - Reuses shared `getInstitutionalLogoBuffer()` from `@/lib/institutional-logo`, embeds `word/media/image2.png` (`rIdQr`) in the footer, and adds `word/settings.xml` (`compatibilityMode="15"`, `dontUseHTMLParagraphAutoSpacing`) plus a 1pt trailing paragraph (`w:line="20"`) for single-page A4 Word/LibreOffice/Google Docs fidelity.
 - **Staff Entry Points**: `AdmissionFormDownloadModal` is wired into [`AdmissionDashboardClient.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/staff/admission/dashboard/AdmissionDashboardClient.js), [`StaffStudentManagement.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/StaffStudentManagement.js), and [`ViewEditStudent.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/staff/student-management/ViewEditStudent.js).
 
 ### 16.3 Public Admission Report PDF & Pre-Submission Gate (`POST /api/public/admission/report/pdf`)
 - **Pre-Submission Gate ([`src/app/admission/page.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/admission/page.js))**: In Review Mode, applicants must click **Download Report** (`handleDownloadReport()`) to set `hasDownloadedReport = true` before **Confirm & Submit Application** (`handleFinalSubmit()`) is enabled. Returning to **Edit Information** resets `hasDownloadedReport` to `false`.
 - **API Endpoint ([`src/app/api/public/admission/report/pdf/route.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/api/public/admission/report/pdf/route.js))**:
   - Public unauthenticated `POST` endpoint rate-limited to `20` requests/hour via `checkRateLimit(getTieredKey(req, 'admission-report-pdf'), 20, 3600)`.
-  - Normalizes `body.pfp` (JPEG) and `body.signature` (PNG) via `sharp` when non-native formats (e.g., WebP) are supplied, and renders `AdmissionFormPDF` to a downloadable PDF attachment (`KUCET_Admission_Report_<NAME>.pdf`).
-  - **Audit Note**: Does not use `wrapHandler`/Zod validation or enforce explicit payload/base64 size limits prior to decoding (tracked in [known-issues.md](../troubleshooting/known-issues.md)).
-- **Localhost Dev-OTP Fallback ([`src/app/api/public/admission/email/send-otp/route.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/api/public/admission/email/send-otp/route.js))**: When `NODE_ENV !== 'production'` and `host`/`x-forwarded-host` resolves to `localhost`/`127.0.0.1`/`::1`, failed email delivery returns `devOtp` in the JSON response so local developers can test `/admission` without SMTP/Brevo.
+  - Enforces `4 MB` max payload (`413`), Zod schema (`admissionReportSchema`), `1.5 MB` decoded image cap, `4096x4096` / `16M` pixel bounds via `sharp`, and mandatory JPEG/PNG re-encoding before rendering `AdmissionFormPDF`.
+- **Localhost Dev-OTP Fallback ([`src/app/api/public/admission/email/send-otp/route.js`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/app/api/public/admission/email/send-otp/route.js))**: Restricted strictly to `NODE_ENV === 'development'`, `NEXT_PUBLIC_WORKING_ENV !== 'staging'`, and direct `host` header matching `localhost`/`127.0.0.1`/`::1` (never trusts `x-forwarded-host`).
+
+### 16.4 Photo & Signature Guidance Layout
+Both shared components ([`StudentPhotoGuidance.jsx`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/admission/StudentPhotoGuidance.jsx) and [`StudentSignatureGuidance.jsx`](file:///run/media/admino/New%20Volume/User/Desktop/CMS/src/components/admission/StudentSignatureGuidance.jsx)) render **Visual Reference Examples at the top** and the **Warning Notice + Accepted/Rejected Checklist below**, preserving all existing wording and validation rules across all consumers (`src/app/admission/page.js`, `src/components/student/UploadWarningModal.jsx`, and `src/app/student/settings/edit-profile/page.js`).
 
 ---
 

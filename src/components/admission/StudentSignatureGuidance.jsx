@@ -224,14 +224,14 @@ export function SignatureExamplesCards({ className = '' }) {
 export function SignatureGuidanceSection({ warningNotice, className = '' }) {
   return (
     <div className={`space-y-6 ${className}`}>
-      {warningNotice || <ExaminationVerificationWarning />}
-      <SignatureGuidanceChecklist />
       <div>
         <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">
           Visual Reference Examples
         </h3>
         <SignatureExamplesCards />
       </div>
+      {warningNotice || <ExaminationVerificationWarning />}
+      <SignatureGuidanceChecklist />
     </div>
   );
 }
@@ -374,12 +374,6 @@ export function SignatureGuidanceModal({
 
         {/* Modal Scrollable Body */}
         <div className="p-5 sm:p-6 overflow-y-auto space-y-6 flex-1">
-          {/* Prominent Warning Callout */}
-          {warningNotice || <ExaminationVerificationWarning />}
-
-          {/* Quick Checklist */}
-          <SignatureGuidanceChecklist />
-
           {/* Detailed 4 Examples Grid */}
           <div>
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">
@@ -387,6 +381,12 @@ export function SignatureGuidanceModal({
             </h3>
             <SignatureExamplesCards />
           </div>
+
+          {/* Prominent Warning Callout */}
+          {warningNotice || <ExaminationVerificationWarning />}
+
+          {/* Quick Checklist */}
+          <SignatureGuidanceChecklist />
         </div>
 
         {/* Modal Footer Actions */}
