@@ -24,13 +24,18 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+# Install MySQL-compatible client (mysql & mysqldump) for verified native backups and restores
+RUN apk add --no-cache mariadb-client
+
+# Ensure UID 1001 and primary GID 1001 match host deployer group for least-privilege backup access
+RUN addgroup --system --gid 1001 nodejs \
+ && adduser --system --uid 1001 --ingroup nodejs nextjs
 
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-RUN mkdir -p /app/storage /app/public/uploads && chown -R nextjs:nodejs /app/storage /app/public/uploads
+RUN mkdir -p /app/storage /app/backups /app/public/uploads \
+ && chown -R nextjs:nodejs /app/storage /app/backups /app/public/uploads
 
 USER nextjs
 

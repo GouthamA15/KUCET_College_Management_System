@@ -48,7 +48,7 @@ describe('Attendance Export Integration Suite against Live Assignment 450014', (
     expect(header).toBe('%PDF-');
   }, 30000);
 
-  it.skipIf(!hasLiveDb)('generates real Full Attendance PDF for assignment 450014', async () => {
+  it.skipIf(!hasLiveDb)('generates real Overall Attendance PDF (default format=overall) for assignment 450014', async () => {
     getAuthUser.mockResolvedValue({
       id: 90001,
       role: 'faculty',
@@ -61,12 +61,34 @@ describe('Attendance Export Integration Suite against Live Assignment 450014', (
 
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toBe('application/pdf');
-    expect(res.headers.get('Content-Disposition')).toContain('attendance_register_PE4102CS_CSE_Sem7.pdf');
+    expect(res.headers.get('Content-Disposition')).toContain('overall_attendance_PE4102CS_CSE_Sem7.pdf');
 
     const arrayBuffer = await res.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
     expect(buffer.length).toBeGreaterThan(1000);
     // PDF Magic number verification
+    const header = buffer.subarray(0, 5).toString('ascii');
+    expect(header).toBe('%PDF-');
+  }, 30000);
+
+  it.skipIf(!hasLiveDb)('generates real Full Attendance PDF (format=full) for assignment 450014', async () => {
+    getAuthUser.mockResolvedValue({
+      id: 90001,
+      role: 'faculty',
+      branch: 'CSE',
+      full_name: 'Sune Bhai kumar Nilla'
+    });
+
+    const req = new Request('http://localhost:3000/api/staff/faculty/attendance/export/pdf?assignment_id=450014&format=full');
+    const res = await fullPdfGET(req);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toBe('application/pdf');
+    expect(res.headers.get('Content-Disposition')).toContain('full_attendance_PE4102CS_CSE_Sem7.pdf');
+
+    const arrayBuffer = await res.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+    expect(buffer.length).toBeGreaterThan(1000);
     const header = buffer.subarray(0, 5).toString('ascii');
     expect(header).toBe('%PDF-');
   }, 30000);

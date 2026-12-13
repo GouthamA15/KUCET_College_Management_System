@@ -111,17 +111,29 @@ describe('Navigation, Proxy Guards & Silent Auth Refresh Suite', () => {
   });
 
   it('should purge stale companion cookies when unauthorized user accesses protected UI route', async () => {
-    const req = createMockRequest({
-      pathname: '/staff/admission/dashboard',
-      cookies: { staff_logged_in: 'true', staff_role: 'admission' }
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      headers: { getSetCookie: () => [], get: () => null },
+      json: async () => ({ error: 'Unauthorized' }),
     });
-    const res = await proxy(req);
-    expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toBe('http://localhost:3000/');
-    // Verify stale companion cookies are deleted on redirect
-    const setCookieHeaders = res.headers.getSetCookie();
-    expect(setCookieHeaders.some(c => c.includes('staff_auth=;'))).toBe(true);
-    expect(setCookieHeaders.some(c => c.includes('staff_logged_in=;'))).toBe(true);
+
+    try {
+      const req = createMockRequest({
+        pathname: '/staff/admission/dashboard',
+        cookies: { staff_logged_in: 'true', staff_role: 'admission' }
+      });
+      const res = await proxy(req);
+      expect(res.status).toBe(303);
+      expect(res.headers.get('location')).toBe('http://localhost:3000/');
+      // Verify stale companion cookies are deleted on redirect
+      const setCookieHeaders = res.headers.getSetCookie();
+      expect(setCookieHeaders.some(c => c.includes('staff_auth=;'))).toBe(true);
+      expect(setCookieHeaders.some(c => c.includes('staff_logged_in=;'))).toBe(true);
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 
   describe('First Year Coordinator Route Guards', () => {

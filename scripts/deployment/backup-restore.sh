@@ -9,6 +9,8 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 ACTION=${1:-backup}
 BACKUP_FILE=${2:-""}
+RESTORE_TARGET=${3:-""}
+CONFIRM_DB=${4:-""}
 
 echo "========================================="
 echo "KUCET CMS — Disaster Recovery Tool"
@@ -20,20 +22,22 @@ if [ "$ACTION" == "backup" ]; then
   cd "$ROOT_DIR"
   npx tsx src/db/backup.js
 elif [ "$ACTION" == "restore" ]; then
-  if [ -z "$BACKUP_FILE" ]; then
-    echo "❌ Error: Please specify backup file name or path for restoration."
-    echo "Usage: ./scripts/deployment/backup-restore.sh restore <filename.sql.gz>"
+  if [ -z "$BACKUP_FILE" ] || [ -z "$RESTORE_TARGET" ] || [ -z "$CONFIRM_DB" ]; then
+    echo "❌ Error: Backup filename, explicit target, and target DB confirmation are required."
+    echo "Usage: ./scripts/deployment/backup-restore.sh restore <filename.sql.gz> <local|development|staging|production-vps|production-tidb> <target_database_name>"
     exit 1
   fi
-  echo "Restoring database snapshot from ${BACKUP_FILE}..."
+  echo "Restoring database snapshot from ${BACKUP_FILE} into target=${RESTORE_TARGET} (${CONFIRM_DB})..."
   cd "$ROOT_DIR"
-  npx tsx -e "
+  BACKUP_FILENAME="$BACKUP_FILE" RESTORE_TARGET="$RESTORE_TARGET" CONFIRM_DB="$CONFIRM_DB" npx tsx -e "
     import { DatabaseBackupService } from './src/services/backup/DatabaseBackupService.js';
     async function run() {
       const res = await DatabaseBackupService.restoreBackup({
-        filename: '$BACKUP_FILE',
+        filename: process.env.BACKUP_FILENAME,
         adminEmail: 'CLI_ADMIN',
-        confirmPhrase: 'RESTORE'
+        confirmPhrase: 'RESTORE',
+        target: process.env.RESTORE_TARGET,
+        confirmTargetDatabase: process.env.CONFIRM_DB
       });
       console.log('Restoration completed:', res);
     }

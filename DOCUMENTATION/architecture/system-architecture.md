@@ -153,4 +153,4 @@ src/
 1. **Authentication & Authorization:** Handled via HTTP-only JWT cookies (`admin_auth`, `staff_auth`, `student_auth`) verified in `src/proxy.js` with automated silent token refresh.
 2. **Audit Logging:** Mutating operations dispatch audit events asynchronously to `audit_logs` table.
 3. **Structured Logging:** Structured JSON logs via `@/lib/logger` (Pino) with automatic PII redaction and request trace IDs.
-4. **Resilient Data Backup:** Nightly 02:30 AM compressed `.sql.gz` backups with SHA-256 checksums and automated 14-day retention pruning.
+4. **Resilient Data Backup:** Nightly 02:00 AM IST compressed `.sql.gz` backups with SHA-256 checksums, least-privilege `0640` permissions, and automated 14-day retention pruning.

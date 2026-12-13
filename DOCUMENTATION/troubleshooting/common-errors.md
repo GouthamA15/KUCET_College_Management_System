@@ -124,13 +124,15 @@ sudo rm -f /var/kucet-db-backup/.backup.lock /home/kucet-dev/backups/.backup.loc
 
 ### 1.8 Backup Storage Permission Denied (`/var/kucet-db-backup`)
 
-* **Symptom**: Cron job logs `Permission denied: /var/kucet-db-backup/.backup.lock` or `cannot create file`.
-* **Root Cause**: The host directory `/var/kucet-db-backup` was created by `root` with `0700` permissions, preventing the cron user (`kucet-dev` or container) from writing.
+* **Symptom**: Cron job or app container logs `Permission denied` / `EACCES` on `/var/kucet-db-backup` or `.sql.gz` files.
+* **Root Cause**: The host directory or root-created `.sql.gz` files had `0600 root:root` permissions, blocking the `kucet-cms-app` container (`nextjs`, UID/GID `1001`).
 * **Resolution Protocol**:
-  Ensure directory ownership and write permissions:
+  Apply least-privilege group permissions (never `chmod 777` or world-readable backup files):
 ```bash
-sudo chown -R kucet-dev:kucet-dev /var/kucet-db-backup
-sudo chmod -R 755 /var/kucet-db-backup
+sudo chown root:1001 /var/kucet-db-backup
+sudo chmod 2770 /var/kucet-db-backup
+sudo chgrp 1001 /var/kucet-db-backup/*.sql.gz /var/kucet-db-backup/*.sha256
+sudo chmod 0640 /var/kucet-db-backup/*.sql.gz /var/kucet-db-backup/*.sha256
 ```
 
 ---
