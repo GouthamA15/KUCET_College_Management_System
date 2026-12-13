@@ -57,6 +57,7 @@ process.env.DB_PORT = String(dbPort);
 process.env.DB_USER = dbUser;
 process.env.DB_PASSWORD = dbPassword;
 process.env.DB_DATABASE = dbDatabase;
+process.env.DB_SSL = process.env.RESTORE_DRILL_SSL === 'true' ? 'true' : 'false';
 
 async function runDrill() {
   // Dynamically import DatabaseBackupService only AFTER production-target refusal checks pass

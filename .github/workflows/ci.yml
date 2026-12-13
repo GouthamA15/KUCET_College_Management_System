@@ -176,7 +176,7 @@ jobs:
         run: npm ci
 
       - name: Execute Isolated Backup & Restore Drill
-        run: node scripts/deployment/verify-restore-drill.mjs
+        run: npx tsx --tsconfig jsconfig.json scripts/deployment/verify-restore-drill.mjs
         env:
           NODE_ENV: test
           SKIP_ENV_VALIDATION: 'true'
@@ -186,6 +186,7 @@ jobs:
           DB_USER: root
           DB_PASSWORD: drill_root_password
           DB_DATABASE: kucet_restore_drill
+          DB_SSL: 'false'
           JWT_SECRET: temporary_secret_at_least_32_chars_long
           CERTIFICATE_SECRET: dummy_cert_secret
           ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'

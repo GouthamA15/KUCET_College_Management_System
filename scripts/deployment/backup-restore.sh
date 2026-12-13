@@ -20,7 +20,7 @@ echo "========================================="
 if [ "$ACTION" == "backup" ]; then
   echo "Executing manual backup procedure..."
   cd "$ROOT_DIR"
-  npx tsx src/db/backup.js
+  npx tsx --tsconfig jsconfig.json src/db/backup.js
 elif [ "$ACTION" == "restore" ]; then
   if [ -z "$BACKUP_FILE" ] || [ -z "$RESTORE_TARGET" ] || [ -z "$CONFIRM_DB" ]; then
     echo "❌ Error: Backup filename, explicit target, and target DB confirmation are required."
@@ -29,7 +29,7 @@ elif [ "$ACTION" == "restore" ]; then
   fi
   echo "Restoring database snapshot from ${BACKUP_FILE} into target=${RESTORE_TARGET} (${CONFIRM_DB})..."
   cd "$ROOT_DIR"
-  BACKUP_FILENAME="$BACKUP_FILE" RESTORE_TARGET="$RESTORE_TARGET" CONFIRM_DB="$CONFIRM_DB" npx tsx -e "
+  BACKUP_FILENAME="$BACKUP_FILE" RESTORE_TARGET="$RESTORE_TARGET" CONFIRM_DB="$CONFIRM_DB" npx tsx --tsconfig jsconfig.json -e "
     import { DatabaseBackupService } from './src/services/backup/DatabaseBackupService.js';
     async function run() {
       const res = await DatabaseBackupService.restoreBackup({

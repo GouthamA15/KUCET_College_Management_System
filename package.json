@@ -16,7 +16,7 @@
     "db:migrate:staging": "MIGRATE_TARGET=staging tsx src/db/migrate.js",
     "db:migrate:prod:vps": "MIGRATE_TARGET=production-vps tsx src/db/migrate.js",
     "db:migrate:prod:tidb": "MIGRATE_TARGET=production-tidb tsx src/db/migrate.js",
-    "db:backup": "tsx src/db/backup.js",
+    "db:backup": "tsx --tsconfig jsconfig.json src/db/backup.js",
     "db:prune": "tsx src/db/prune-tokens.js",
     "db:rotate-keys": "tsx src/db/rotate-keys.js",
     "db:archive": "tsx src/db/archive-verifications.js",
