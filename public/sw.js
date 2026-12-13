@@ -1,6 +1,6 @@
 // KUCET CMS - Production Service Worker
-// Version: v8 (Redirected Navigation Follow & Supervisor Role Trapping Resolution)
-const CACHE_VERSION = 'v8';
+// Version: v9 (True Reload Recovery & Retry Loop Elimination)
+const CACHE_VERSION = 'v9';
 const CACHE_NAME = `kucet-cms-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline';
 
@@ -39,7 +39,7 @@ self.addEventListener('activate', (event) => {
       .then((cacheNames) => {
         return Promise.all(
           cacheNames.map((name) => {
-            if (name !== CACHE_NAME) {
+            if (name.startsWith('kucet-cms-') && name !== CACHE_NAME) {
               return caches.delete(name);
             }
           })
@@ -152,34 +152,44 @@ self.addEventListener('fetch', (event) => {
     </div>
     <h1>Reconnecting to Campus Portal</h1>
     <p>Network connectivity was briefly interrupted. The system is continuously monitoring the connection and will automatically return to the portal once restored.</p>
-    <div class="status"><span class="dot"></span> <span>Checking campus server status...</span></div>
-    <button class="btn" onclick="checkNow()">Retry Now</button>
+    <div class="status"><span class="dot"></span> <span id="status-text">Checking campus server status...</span></div>
+    <button class="btn" id="retry-btn" onclick="checkNow()">Retry Now</button>
   </div>
   <script>
+    var isRestoring = false;
+    var pollTimer = null;
     function doRestore() {
-      try {
+      if (isRestoring) return;
+      isRestoring = true;
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (window.location.pathname === '/offline') {
         window.location.replace('/');
         return;
-      } catch (_e) {}
+      }
       window.location.reload();
     }
     async function checkNow() {
+      var statusEl = document.getElementById('status-text');
+      if (statusEl) statusEl.textContent = 'Checking campus server status...';
       try {
         const res = await fetch('/api/health', { cache: 'no-store' });
         if (res.ok) {
           doRestore();
           return;
         }
-      } catch (e) {}
-      window.location.replace('/');
+      } catch (_e) {}
+      if (statusEl) statusEl.textContent = 'Campus server still unreachable — retrying automatically...';
     }
-    setInterval(async () => {
+    pollTimer = setInterval(async () => {
       try {
         const res = await fetch('/api/health', { cache: 'no-store' });
         if (res.ok) {
           doRestore();
         }
-      } catch (e) {}
+      } catch (_e) {}
     }, 3000);
   </script>
 </body>
@@ -187,7 +197,10 @@ self.addEventListener('fetch', (event) => {
 
           return new Response(fallbackHtml, {
             status: 200,
-            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+            },
           });
         }
       })()

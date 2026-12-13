@@ -215,7 +215,7 @@ preflight_health_check() {
   done
 
   # Check MySQL connectivity
-  if ! docker exec kucet-cms-db mysqladmin ping -h localhost >/dev/null 2>&1; then
+  if ! docker exec kucet-cms-db sh -c 'MYSQL_PWD="${MYSQL_PASSWORD:-$MYSQL_ROOT_PASSWORD}" mysql -h 127.0.0.1 -u "${MYSQL_USER:-root}" -D "${MYSQL_DATABASE:-kucet_cms}" -NBe "SELECT 1"' >/dev/null 2>&1; then
     log "CRITICAL ERROR: MySQL container is unreachable via mysqladmin! Skipping cleanup."
     exit 1
   fi
@@ -513,7 +513,7 @@ postflight_verification() {
   done
 
   # 2. Verify MySQL responsiveness
-  if ! docker exec kucet-cms-db mysqladmin ping -h localhost >/dev/null 2>&1; then
+  if ! docker exec kucet-cms-db sh -c 'MYSQL_PWD="${MYSQL_PASSWORD:-$MYSQL_ROOT_PASSWORD}" mysql -h 127.0.0.1 -u "${MYSQL_USER:-root}" -D "${MYSQL_DATABASE:-kucet_cms}" -NBe "SELECT 1"' >/dev/null 2>&1; then
     log "CRITICAL ALERT: MySQL unresponsive after cleanup!"
     verification_failed=true
   fi

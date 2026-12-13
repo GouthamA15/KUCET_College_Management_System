@@ -319,8 +319,24 @@ export async function getAuthUser(role = null) {
 
     if (!payload) return null;
 
-    // Normalize ID aliases for consistency
-    if (payload.id && !payload.staffId) payload.staffId = payload.id;
+    // Normalize ID aliases for consistency across staff/student JWT payloads
+    // Never assign staffId to student tokens, and never overwrite existing student_id/id.
+    const isStudentPayload = payload.role === 'student' || (!!payload.roll_no && !['admin', 'admission', 'scholarship', 'faculty', 'staff', 'hod'].includes(payload.role));
+    if (payload.id && !payload.staffId && !isStudentPayload) {
+      payload.staffId = payload.id;
+    }
+    if (
+      payload.student_id !== undefined &&
+      payload.student_id !== null &&
+      payload.id === undefined
+    ) {
+      const parsedStudentId = typeof payload.student_id === 'number'
+        ? payload.student_id
+        : (/^[1-9]\d*$/.test(String(payload.student_id).trim()) ? Number(String(payload.student_id).trim()) : NaN);
+      if (Number.isSafeInteger(parsedStudentId) && parsedStudentId > 0) {
+        payload.id = parsedStudentId;
+      }
+    }
 
     // Optional role validation
     if (expectedRole) {

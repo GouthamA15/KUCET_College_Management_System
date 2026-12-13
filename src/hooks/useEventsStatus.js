@@ -12,6 +12,7 @@ export function useEventsStatus() {
     return globalCachedStatus !== null ? globalCachedStatus : false;
   });
   const [activeCount, setActiveCount] = useState(() => globalActiveCount);
+  const [degraded, setDegraded] = useState(false);
   const [loading, setLoading] = useState(globalCachedStatus === null);
 
   const fetchStatus = useCallback(async (force = false) => {
@@ -19,6 +20,7 @@ export function useEventsStatus() {
     if (!force && globalCachedStatus !== null && (now - lastFetchTimestamp) < CACHE_TTL_MS) {
       setHasActiveEvents(globalCachedStatus);
       setActiveCount(globalActiveCount);
+      setDegraded(false);
       setLoading(false);
       return;
     }
@@ -39,8 +41,12 @@ export function useEventsStatus() {
 
         setHasActiveEvents(active);
         setActiveCount(count);
+        setDegraded(false);
+      } else {
+        setDegraded(true);
       }
     } catch (_err) {
+      setDegraded(true);
       if (globalCachedStatus === null) {
         setHasActiveEvents(false);
         setActiveCount(0);
@@ -80,6 +86,7 @@ export function useEventsStatus() {
   return {
     hasActiveEvents,
     activeCount,
+    degraded,
     loading,
     refreshEventsStatus: () => fetchStatus(true),
   };

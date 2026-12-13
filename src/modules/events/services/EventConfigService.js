@@ -49,15 +49,34 @@ export class EventConfigService {
 
   /**
    * Retrieves all registered event configurations from the experiment database.
+   * Propagates database errors so API callers never silently treat DB outages as empty config.
    */
   static async getAllEventConfigs() {
     try {
       await initExperimentDb();
       const configs = await eventDb.query.eventConfigs.findMany();
-      return configs || [];
+      if (!Array.isArray(configs)) {
+        const err = new Error('Malformed event configuration result from database');
+        err.status = 503;
+        err.code = 'EVENT_DB_MALFORMED_CONFIG';
+        throw err;
+      }
+      return configs.map((cfg) => {
+        if (cfg && typeof cfg.rules_json === 'string') {
+          try {
+            return { ...cfg, rules_json: JSON.parse(cfg.rules_json) };
+          } catch (_parseErr) {
+            logger.warn({ eventKey: cfg.event_key }, '[EVENT_CONFIG_WARN] Malformed rules_json string in DB row');
+            return { ...cfg, rules_json: {} };
+          }
+        }
+        return cfg;
+      });
     } catch (err) {
       logger.error(err, '[EVENT_CONFIG_ERROR] Failed to fetch all event configurations');
-      return [];
+      if (!err.status) err.status = 503;
+      if (!err.code) err.code = 'EVENT_DB_UNAVAILABLE';
+      throw err;
     }
   }
 

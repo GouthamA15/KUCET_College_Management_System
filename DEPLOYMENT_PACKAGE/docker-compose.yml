@@ -138,7 +138,7 @@ services:
     volumes:
       - db-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost || exit 1"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_PASSWORD:-$$MYSQL_ROOT_PASSWORD}\" mysql -h 127.0.0.1 -u \"$${MYSQL_USER:-root}\" -D \"$${MYSQL_DATABASE:-kucet_cms}\" -NBe 'SELECT 1' >/dev/null || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5

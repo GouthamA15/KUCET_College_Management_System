@@ -40,9 +40,9 @@ export default function TournamentLobby({ eventKey = 'chess', currentUser = null
         partRes.json()
       ]);
 
-      setConfig(cfgData);
-      setMatches(matchData.items || []);
-      setParticipants(partData.items || []);
+      setConfig(cfgRes.ok ? cfgData : null);
+      setMatches(matchRes.ok ? (matchData.items || []) : []);
+      setParticipants(partRes.ok ? (partData.items || []) : []);
     } catch (err) {
       console.error('Failed to load lobby:', err);
     } finally {

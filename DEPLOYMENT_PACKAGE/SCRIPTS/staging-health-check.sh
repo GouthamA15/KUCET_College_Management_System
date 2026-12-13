@@ -53,7 +53,7 @@ else
   check_result "http:staging-realtime" "FAIL" "HTTP $RT_CODE (expected 200)"
 fi
 
-if docker exec kucet-cms-staging-db mysqladmin ping -h localhost >/dev/null 2>&1; then
+if docker exec kucet-cms-staging-db sh -c 'MYSQL_PWD="${MYSQL_PASSWORD:-$MYSQL_ROOT_PASSWORD}" mysql -h 127.0.0.1 -u "${MYSQL_USER:-root}" -D "${MYSQL_DATABASE:-kucet_cms_staging}" -NBe "SELECT 1"' >/dev/null 2>&1; then
   check_result "db:staging-ping" "PASS" "staging MySQL reachable"
 else
   check_result "db:staging-ping" "FAIL" "staging MySQL ping failed"

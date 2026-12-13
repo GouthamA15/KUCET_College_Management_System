@@ -62,9 +62,9 @@ export default function AdminEventControl({ eventKey = 'chess' }) {
         matchRes.json()
       ]);
 
-      setConfig(cfgData);
-      setParticipants(partData.items || []);
-      setMatches(matchData.items || []);
+      setConfig(cfgRes.ok ? cfgData : null);
+      setParticipants(partRes.ok ? (partData.items || []) : []);
+      setMatches(matchRes.ok ? (matchData.items || []) : []);
     } catch (err) {
       console.error('Failed to load event data:', err);
     } finally {

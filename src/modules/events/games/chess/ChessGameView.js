@@ -64,8 +64,8 @@ export default function ChessGameView({ matchId, currentUser = null }) {
         fetch('/api/events/config?event_key=chess')
       ]);
       const [mData, cData] = await Promise.all([mRes.json(), cRes.json()]);
-      setTournamentMatches(mData.items || []);
-      setTournamentConfig(cData);
+      if (mRes.ok) setTournamentMatches(mData.items || []);
+      if (cRes.ok) setTournamentConfig(cData);
     } catch (e) {
       console.error('Failed to load bracket data:', e);
     }

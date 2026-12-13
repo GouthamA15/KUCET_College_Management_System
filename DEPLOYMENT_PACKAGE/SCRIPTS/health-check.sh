@@ -123,10 +123,10 @@ fi
 # ---------------------------------------------------------------------------
 # CHECK 6b: Database & Redis Connectivity Checks
 # ---------------------------------------------------------------------------
-if docker exec kucet-cms-db mysqladmin ping -h localhost >/dev/null 2>&1; then
-  record "database:ping" "PASS" "MySQL database responsive"
+if docker exec kucet-cms-db sh -c 'MYSQL_PWD="${MYSQL_PASSWORD:-$MYSQL_ROOT_PASSWORD}" mysql -h 127.0.0.1 -u "${MYSQL_USER:-root}" -D "${MYSQL_DATABASE:-kucet_cms}" -NBe "SELECT 1"' >/dev/null 2>&1; then
+  record "database:ping" "PASS" "MySQL database responsive (SELECT 1)"
 else
-  record "database:ping" "FAIL" "MySQL ping failed (mysqladmin ping -h localhost)"
+  record "database:ping" "FAIL" "MySQL query check failed (SELECT 1)"
   CRITICAL_FAIL=true
 fi
 

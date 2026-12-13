@@ -86,6 +86,49 @@ describe('College Event Workflow & Administration Test Suite', () => {
       const allDisabled = await EventConfigService.hasAnyActiveEvents();
       expect(allDisabled).toBe(false);
     });
+
+    it('KUCET-APP-01: getAllEventConfigs should propagate DB query errors instead of silently returning []', async () => {
+      if (!eventDb.query.eventConfigs.findMany) {
+        eventDb.query.eventConfigs.findMany = vi.fn();
+      }
+      const connErr = new Error('ECONNREFUSED 127.0.0.1:3306');
+      eventDb.query.eventConfigs.findMany.mockRejectedValueOnce(connErr);
+
+      await expect(EventConfigService.getAllEventConfigs()).rejects.toMatchObject({
+        message: expect.stringContaining('ECONNREFUSED'),
+        status: 503,
+        code: 'EVENT_DB_UNAVAILABLE',
+      });
+    });
+
+    it('KUCET-APP-01: getAllEventConfigs should propagate schema initialization failure', async () => {
+      const { initExperimentDb } = await import('@/modules/events/db');
+      initExperimentDb.mockRejectedValueOnce(new Error('Schema init failed: ECONNREFUSED'));
+
+      await expect(EventConfigService.getAllEventConfigs()).rejects.toMatchObject({
+        message: expect.stringContaining('Schema init failed'),
+        status: 503,
+        code: 'EVENT_DB_UNAVAILABLE',
+      });
+    });
+
+    it('KUCET-APP-01: getAllEventConfigs rejects non-array DB results and safely normalizes malformed rules_json strings', async () => {
+      if (!eventDb.query.eventConfigs.findMany) {
+        eventDb.query.eventConfigs.findMany = vi.fn();
+      }
+      eventDb.query.eventConfigs.findMany.mockResolvedValueOnce({ unexpected: true });
+      await expect(EventConfigService.getAllEventConfigs()).rejects.toMatchObject({
+        status: 503,
+        code: 'EVENT_DB_MALFORMED_CONFIG',
+      });
+
+      eventDb.query.eventConfigs.findMany.mockResolvedValueOnce([
+        { event_key: 'chess', is_enabled: true, rules_json: '{bad json' },
+      ]);
+      const normalized = await EventConfigService.getAllEventConfigs();
+      expect(normalized).toHaveLength(1);
+      expect(normalized[0].rules_json).toEqual({});
+    });
   });
 
   describe('2. Dynamic Menu Configuration & Filtering', () => {

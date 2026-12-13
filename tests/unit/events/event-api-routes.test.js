@@ -85,6 +85,49 @@ describe('Event System API Routes Test Suite', () => {
       expect(data.activeCount).toBe(0);
     });
 
+    it('KUCET-APP-01: should return HTTP 503 with degraded indicator when Event DB fails (no silent HTTP 200 or SQL leak)', async () => {
+      const dbErr = new Error('connect ECONNREFUSED 127.0.0.1:3306; password=secret_leak');
+      dbErr.code = 'ECONNREFUSED';
+      vi.spyOn(EventConfigService, 'getAllEventConfigs').mockRejectedValueOnce(dbErr);
+
+      const req = makeMockRequest('http://localhost/api/events/config');
+      const res = await getConfig(req);
+      expect(res.status).toBe(503);
+      const text = await res.text();
+      expect(text).not.toContain('secret_leak');
+      expect(text).not.toContain('ECONNREFUSED');
+      const data = JSON.parse(text);
+      expect(data.code).toBe('EVENT_DB_UNAVAILABLE');
+      expect(data.details?.degraded).toBe(true);
+    });
+
+    it('KUCET-APP-01: should return HTTP 503 on event_key lookup when Event DB fails', async () => {
+      const dbErr = new Error('connect ECONNREFUSED db:3306');
+      dbErr.code = 'ECONNREFUSED';
+      vi.spyOn(EventConfigService, 'getEventConfig').mockRejectedValueOnce(dbErr);
+
+      const req = makeMockRequest('http://localhost/api/events/config?event_key=chess');
+      const res = await getConfig(req);
+      expect(res.status).toBe(503);
+      const data = await res.json();
+      expect(data.code).toBe('EVENT_DB_UNAVAILABLE');
+      expect(data.details?.degraded).toBe(true);
+    });
+
+    it('KUCET-APP-01: should return HTTP 503 with EVENT_DB_MALFORMED_CONFIG when DB returns malformed payload', async () => {
+      const malErr = new Error('Malformed event configuration result from database');
+      malErr.status = 503;
+      malErr.code = 'EVENT_DB_MALFORMED_CONFIG';
+      vi.spyOn(EventConfigService, 'getAllEventConfigs').mockRejectedValueOnce(malErr);
+
+      const req = makeMockRequest('http://localhost/api/events/config');
+      const res = await getConfig(req);
+      expect(res.status).toBe(503);
+      const data = await res.json();
+      expect(data.code).toBe('EVENT_DB_MALFORMED_CONFIG');
+      expect(data.details?.degraded).toBe(true);
+    });
+
     it('should allow admin to update toggle on PUT', async () => {
       cookies.mockResolvedValue({
         get: vi.fn((name) => {

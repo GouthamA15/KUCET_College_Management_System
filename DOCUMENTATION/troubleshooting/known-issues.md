@@ -98,6 +98,25 @@ To ensure operational stability, the system enforces the following quantitative 
 4. **Low-Priority Issues (P3)**: `AUD-008`.
 5. **Tests Required Before Production**: Fix/align `full-attendance-export-pdf-render.test.js` (`AUD-002`), add `POST /api/public/admission/report/pdf` size/malformed-image unit tests (`AUD-003`), add `/public/student/[rollno]` SSR PII-absence test (`AUD-001`), and run migration `0040` + live E2E staging verification (`AUD-009`).
 
+### 4.4 Live Production Server Audit Findings (Dec 14, 2026 Read-Only Inspection)
+
+> Full evidence, timestamps, and verification procedures are recorded in [`session-210-comprehensive-system-audit.md` Section 6](../history/session-210-comprehensive-system-audit.md#6-live-production-server-security-application-log--infrastructure-audit-addendum-december-14-2026).
+
+| ID | Category | Severity | Status | Affected Component |
+| :--- | :--- | :--- | :--- | :--- |
+| **KUCET-SEC-01** | Security | **Critical** | **Local Script Fixed (Mixed WIP) / Prod Rotation Pending** | `/home/kucet-dev/.bash_history`, `DEPLOYMENT_PACKAGE/SCRIPTS/nightly-backup.sh` (`--defaults-extra-file`, non-`exec` trap) |
+| **KUCET-SEC-02** | Security | **High** | **Open (Prod Ops Authorization Required)** | `/var/www/kucet-cms/.env.production` (`0664`), `docker-compose.yml` (`env_file` over-sharing) |
+| **KUCET-APP-01** | Application | **High** | **Local Code Fixed & Committed / Pending Prod Deploy** | `EventConfigService.js`, `GET /api/events/config`, `useEventsStatus`, Event UI components (HTTP `503` + `degraded: true`) |
+| **KUCET-APP-02** | Application | **High** | **Local Code Fixed & Committed / Pending Prod Deploy** | `src/app/api/student/timetable/route.js`, `src/lib/api-utils.js` (strict safe-int & ambiguous roll_no guards) |
+| **KUCET-BKP-01** | Backups | **High** | **Local Script Updated (Mixed WIP) / Prod `rclone.conf` Pending** | `offsite-backup.sh` (`/root/.config/rclone/rclone.conf` missing on prod) |
+| **KUCET-SEC-03 / 04** | Security | **Medium / Low** | **Open (Prod Ops Authorization Required)** | `sshd` default password auth policy; `124` pending OS updates; `kucet_cms_test_0024` schema |
+| **KUCET-INF-01** | Infrastructure | **Medium** | **Local Compose & Scripts Fixed & Committed / Pending Prod Deploy** | `docker-compose.yml`, `docker-compose.staging.yml`, `health-check.sh`, `staging-health-check.sh`, `nightly-cleanup.sh` (authenticated `SELECT 1`) |
+| **KUCET-INF-02** | Infrastructure | **Low** | **Open (Pending Prod Sync)** | Production `/var/www/kucet-cms/DEPLOYMENT_PACKAGE/SCRIPTS/nightly-cleanup.sh` drift |
+| **KUCET-AVL-01** | Availability | **Medium** | **Engineering Design Reviewed / Not Yet Deployed** | `deploy.sh` single-replica swap window (`5` historical `502`s) |
+| **KUCET-AVL-02** | Availability | **Medium** | **Local Code Fixed & Committed / Pending Prod Deploy** | `public/sw.js` (`v9`), `OfflineClient.js` (`reload()` route preservation, scoped cache cleanup, Playwright verified) |
+| **KUCET-SCL-01** | Scalability | **Medium** | **Engineering Design Reviewed / Pending Prod Approval** | Zero Docker CPU/RAM limits & Redis eviction/maxmemory review |
+| **KUCET-BKP-02** | Backups | **Medium** | **Local Scripts Fixed (Mixed WIP) / Prod Deploy & Drill Pending** | `nightly-backup.sh` (`kucet_cms` + `kucet_event`), `offsite-backup.sh`, `verify-restore-drill.mjs` |
+
 ---
 
 ## Cross-References

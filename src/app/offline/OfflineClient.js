@@ -31,9 +31,10 @@ export default function OfflineClient() {
   const [retryCountdown, setRetryCountdown] = useState(null); // seconds until next auto-retry
   const [attemptCount, setAttemptCount] = useState(0);
   const countdownTimerRef = useRef(null);
+  const isRedirectingRef = useRef(false);
 
   const navigateToPortalOrReload = useCallback(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isRedirectingRef.current) return;
 
     try {
       const now = Date.now();
@@ -43,6 +44,7 @@ export default function OfflineClient() {
         // Prevent rapid reload loops (minimum 10 second backoff)
         return;
       }
+      isRedirectingRef.current = true;
       sessionStorage.setItem(OFFLINE_RELOAD_KEY, now.toString());
       sessionStorage.removeItem('kucet_chunk_retry_ts');
 
@@ -51,11 +53,15 @@ export default function OfflineClient() {
         navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_ALL_CACHES' });
       }
     } catch (_e) {
-      // Ignore storage errors
+      isRedirectingRef.current = true;
     }
 
-    // Always navigate to portal root '/' upon reconnection to break out of any stale or protected URL trap
-    window.location.replace('/');
+    // Preserve original application route when served as fallback; redirect to '/' only from '/offline'
+    if (window.location.pathname === '/offline') {
+      window.location.replace('/');
+      return;
+    }
+    window.location.reload();
   }, []);
 
   const testServerHealth = useCallback(async () => {
@@ -139,7 +145,8 @@ export default function OfflineClient() {
   }, [isOnline, testServerHealth]);
 
   const handleManualAction = () => {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !isRedirectingRef.current) {
+      isRedirectingRef.current = true;
       try {
         if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
           navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_ALL_CACHES' });
@@ -147,7 +154,11 @@ export default function OfflineClient() {
       } catch (_e) {
         /* ignore SW postMessage error */
       }
-      window.location.replace('/');
+      if (window.location.pathname === '/offline') {
+        window.location.replace('/');
+        return;
+      }
+      window.location.reload();
     }
   };
 

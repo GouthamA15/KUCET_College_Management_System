@@ -195,4 +195,40 @@ describe('SEC-03: Robust 3-Tier Rate Limiter & Fail-Closed Protection Suite', ()
     const failover = await checkRateLimit('vps-login-key-2', 3, 900, { failClosed: true });
     expect(failover).toEqual({ success: true, remaining: 2, backend: 'mysql' });
   });
+
+  it('9. Self-Hosted TCP Redis OOM & Lua Script Error: falls back to MySQL, and fails closed when MySQL also fails in multi-instance mode', async () => {
+    process.env.REDIS_URL = 'redis://redis:6379';
+    const { db } = await import('@/db');
+
+    // A. Redis OOM error -> must NOT silently allow; falls over to MySQL
+    mockIoRedisEval.mockRejectedValueOnce(new Error("OOM command not allowed when used memory > 'maxmemory'."));
+    db.query.rateLimits.findFirst.mockResolvedValueOnce(null);
+    db.insert.mockReturnValueOnce({ values: vi.fn().mockResolvedValueOnce({}) });
+
+    const oomFailover = await checkRateLimit('oom-key-1', 5, 300, { failClosed: true });
+    expect(oomFailover).toEqual({ success: true, remaining: 4, backend: 'mysql' });
+
+    // B. Reset cooldown, simulate Lua script error / unexpected null -> falls over to MySQL
+    _testInternals.resetClients();
+    mockIoRedisEval.mockResolvedValueOnce(null);
+    db.query.rateLimits.findFirst.mockResolvedValueOnce({
+      key_name: 'script-key-1',
+      points: 5,
+      expire_at: new Date(Date.now() + 60_000),
+    });
+
+    const scriptFailover = await checkRateLimit('script-key-1', 5, 300, { failClosed: true });
+    expect(scriptFailover).toEqual({ success: false, remaining: 0, backend: 'mysql' });
+
+    // C. Redis OOM + MySQL down + RATE_LIMIT_MULTI_INSTANCE=true -> failClosed rejects request
+    _testInternals.resetClients();
+    process.env.RATE_LIMIT_MULTI_INSTANCE = 'true';
+    mockIoRedisEval.mockRejectedValueOnce(new Error("OOM command not allowed when used memory > 'maxmemory'."));
+    db.query.rateLimits.findFirst.mockRejectedValueOnce(new Error('MySQL down'));
+
+    const failClosedRes = await checkRateLimit('oom-multi-key', 5, 300, { failClosed: true });
+    expect(failClosedRes.success).toBe(false);
+    expect(failClosedRes.remaining).toBe(0);
+    expect(failClosedRes.reason).toBe('DISTRIBUTED_STORE_UNAVAILABLE');
+  });
 });

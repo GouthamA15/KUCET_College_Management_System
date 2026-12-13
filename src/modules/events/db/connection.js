@@ -49,6 +49,9 @@ export function getExperimentDbConfig() {
   }
 
   const host = process.env.EXPERIMENT_DB_HOST || process.env.DB_HOST || '127.0.0.1';
+  if (process.env.NODE_ENV === 'production' && !process.env.EXPERIMENT_DB_HOST && !process.env.DB_HOST) {
+    logger.warn('[EXPERIMENT_DB] Neither EXPERIMENT_DB_HOST nor DB_HOST is set in production; falling back to 127.0.0.1');
+  }
   const user = process.env.EXPERIMENT_DB_USER || process.env.DB_USER || 'cms_user';
   const password = process.env.EXPERIMENT_DB_PASSWORD || process.env.DB_PASSWORD || '';
   const database = process.env.EXPERIMENT_DB_DATABASE || 'experiment_college_db';

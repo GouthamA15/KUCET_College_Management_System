@@ -1,5 +1,6 @@
-import { wrapHandler, apiResponse } from '@/lib/api-utils';
+import { wrapHandler, apiResponse, apiError } from '@/lib/api-utils';
 import { EventConfigService } from '@/modules/events/services/EventConfigService';
+import logger from '@/lib/logger';
 import { z } from 'zod';
 
 const updateConfigSchema = z.object({
@@ -22,20 +23,28 @@ export const GET = wrapHandler(async (req) => {
   const { searchParams } = new URL(req.url);
   const eventKey = searchParams.get('event_key');
 
-  if (eventKey) {
-    const config = await EventConfigService.getEventConfig(eventKey);
-    return apiResponse(config);
+  try {
+    if (eventKey) {
+      const config = await EventConfigService.getEventConfig(eventKey);
+      return apiResponse(config);
+    }
+
+    const allConfigs = await EventConfigService.getAllEventConfigs();
+    const hasActiveEvents = allConfigs.some(c => Boolean(c.is_enabled));
+    const activeCount = allConfigs.filter(c => Boolean(c.is_enabled)).length;
+
+    return apiResponse({
+      hasActiveEvents,
+      activeCount,
+      configs: allConfigs,
+    });
+  } catch (err) {
+    logger.error({ err: err?.message, code: err?.code, eventKey }, '[EVENTS_CONFIG_DB_UNAVAILABLE]');
+    return apiError('Event configuration database unavailable', 503, {
+      code: err?.code && String(err.code).startsWith('EVENT_DB_') ? err.code : 'EVENT_DB_UNAVAILABLE',
+      degraded: true,
+    });
   }
-
-  const allConfigs = await EventConfigService.getAllEventConfigs();
-  const hasActiveEvents = allConfigs.some(c => Boolean(c.is_enabled));
-  const activeCount = allConfigs.filter(c => Boolean(c.is_enabled)).length;
-
-  return apiResponse({
-    hasActiveEvents,
-    activeCount,
-    configs: allConfigs,
-  });
 });
 
 export const PUT = wrapHandler({
