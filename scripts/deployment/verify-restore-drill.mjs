@@ -60,8 +60,9 @@ process.env.DB_DATABASE = dbDatabase;
 process.env.DB_SSL = process.env.RESTORE_DRILL_SSL === 'true' ? 'true' : 'false';
 
 async function runDrill() {
-  // Dynamically import DatabaseBackupService only AFTER production-target refusal checks pass
+  // Dynamically import DatabaseBackupService and db pool only AFTER production-target refusal checks pass
   const { DatabaseBackupService } = await import('../../src/services/backup/DatabaseBackupService.js');
+  const { getDb } = await import('../../src/lib/db.js');
   const conn = await mysql.createConnection({
     host: dbHost,
     port: dbPort,
@@ -72,12 +73,55 @@ async function runDrill() {
   });
 
   try {
-    console.info(`[RESTORE_DRILL] Preparing synthetic schema in "${dbDatabase}" on ${dbHost}:${dbPort}...`);
+    console.info(`[RESTORE_DRILL] Preparing synthetic & operational log schema in "${dbDatabase}" on ${dbHost}:${dbPort}...`);
     await conn.query('DROP VIEW IF EXISTS drill_summary_view');
     await conn.query('DROP TRIGGER IF EXISTS drill_audit_trigger');
     await conn.query('DROP PROCEDURE IF EXISTS drill_count_items');
     await conn.query('DROP TABLE IF EXISTS drill_audit_log');
     await conn.query('DROP TABLE IF EXISTS drill_items');
+    await conn.query('DROP TABLE IF EXISTS database_backup_logs');
+    await conn.query('DROP TABLE IF EXISTS audit_logs');
+
+    await conn.query(`
+      CREATE TABLE database_backup_logs (
+        id INT AUTO_INCREMENT NOT NULL,
+        filename VARCHAR(255) NOT NULL,
+        file_path VARCHAR(500) NOT NULL,
+        file_size_bytes BIGINT,
+        checksum_sha256 VARCHAR(64),
+        backup_type ENUM('SCHEDULED','MANUAL','EMERGENCY_PRE_RESTORE') NOT NULL DEFAULT 'SCHEDULED',
+        status ENUM('IN_PROGRESS','SUCCESS','FAILED') NOT NULL DEFAULT 'IN_PROGRESS',
+        error_message TEXT,
+        duration_ms INT,
+        triggered_by VARCHAR(255) NOT NULL DEFAULT 'SYSTEM_CRON',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        completed_at TIMESTAMP NULL,
+        PRIMARY KEY (id),
+        INDEX idx_backup_filename (filename),
+        INDEX idx_backup_status (status),
+        INDEX idx_backup_created_at (created_at)
+      ) ENGINE=InnoDB;
+    `);
+
+    await conn.query(`
+      CREATE TABLE audit_logs (
+        id INT AUTO_INCREMENT NOT NULL,
+        user_id INT,
+        user_type ENUM('admin','staff','student','system') NOT NULL,
+        action VARCHAR(100) NOT NULL,
+        target_id VARCHAR(255),
+        target_type VARCHAR(100),
+        payload_before JSON,
+        payload_after JSON,
+        ip_address VARCHAR(45),
+        user_agent TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        INDEX idx_audit_action (action),
+        INDEX idx_audit_user (user_id, user_type),
+        INDEX idx_audit_target (target_id, target_type)
+      ) ENGINE=InnoDB;
+    `);
 
     await conn.query(`
       CREATE TABLE drill_items (
@@ -126,6 +170,19 @@ async function runDrill() {
     });
     console.info(`[RESTORE_DRILL] Created ${backup.filename} (SHA-256: ${backup.checksum})`);
 
+    const [backupLogRows] = await conn.query(
+      'SELECT filename, status, checksum_sha256 FROM database_backup_logs WHERE filename = ?',
+      [backup.filename]
+    );
+    if (
+      !Array.isArray(backupLogRows) ||
+      backupLogRows.length !== 1 ||
+      backupLogRows[0].status !== 'SUCCESS' ||
+      backupLogRows[0].checksum_sha256 !== backup.checksum
+    ) {
+      throw new Error(`Expected persisted database_backup_logs SUCCESS entry missing or invalid: ${JSON.stringify(backupLogRows)}`);
+    }
+
     console.info('[RESTORE_DRILL] Simulating data loss (dropping schema objects)...');
     await conn.query('DROP VIEW IF EXISTS drill_summary_view');
     await conn.query('DROP TRIGGER IF EXISTS drill_audit_trigger');
@@ -165,16 +222,34 @@ async function runDrill() {
       throw new Error(`Restored procedure output mismatch: ${procRows[0].total}`);
     }
 
+    const expectedAuditTarget = `${target}:${dbDatabase}:${backup.filename}`;
+    const [restoreAuditRows] = await conn.query(
+      'SELECT action, target_id, target_type, user_type FROM audit_logs WHERE action = ? AND target_id = ?',
+      ['DATABASE_RESTORE', expectedAuditTarget]
+    );
+    if (!Array.isArray(restoreAuditRows) || restoreAuditRows.length !== 1 || restoreAuditRows[0].target_type !== 'database') {
+      throw new Error(`Expected persisted audit_logs entry missing or invalid: ${JSON.stringify(restoreAuditRows)}`);
+    }
+
     console.info(
-      `[RESTORE_DRILL] SUCCESS: Verified tables=${restoreRes.verifiedTables}, rows=2, view=2, trigger_audit=2, proc=2, emergencyBackup=${restoreRes.emergencyBackupFilename}`
+      `[RESTORE_DRILL] SUCCESS: Verified tables=${restoreRes.verifiedTables}, rows=2, view=2, trigger_audit=2, proc=2, backupLogs=1, auditLogs=1, emergencyBackup=${restoreRes.emergencyBackupFilename}`
     );
   } finally {
     await conn.end();
+    try {
+      await getDb().end();
+    } catch (_poolErr) {
+      // Ignore pool shutdown errors if never initialized
+    }
     fs.rmSync(drillBackupDir, { recursive: true, force: true });
   }
 }
 
-runDrill().catch((err) => {
-  console.error('[RESTORE_DRILL] FAILED:', err);
-  process.exit(1);
-});
+runDrill()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((err) => {
+    console.error('[RESTORE_DRILL] FAILED:', err);
+    process.exit(1);
+  });
