@@ -163,16 +163,31 @@ export class DatabaseBackupService {
   }
 
   /**
+   * Calculates SHA-256 and MD5 checksums of a file in a single streaming pass.
+   */
+  static async calculateFileChecksums(filePath) {
+    return new Promise((resolve, reject) => {
+      const sha256 = crypto.createHash('sha256');
+      const md5 = crypto.createHash('md5');
+      const stream = fs.createReadStream(filePath);
+      stream.on('data', (chunk) => {
+        sha256.update(chunk);
+        md5.update(chunk);
+      });
+      stream.on('end', () => resolve({
+        sha256: sha256.digest('hex'),
+        md5: md5.digest('hex'),
+      }));
+      stream.on('error', (err) => reject(err));
+    });
+  }
+
+  /**
    * Calculates SHA-256 checksum of a file
    */
   static async calculateFileSha256(filePath) {
-    return new Promise((resolve, reject) => {
-      const hash = crypto.createHash('sha256');
-      const stream = fs.createReadStream(filePath);
-      stream.on('data', (chunk) => hash.update(chunk));
-      stream.on('end', () => resolve(hash.digest('hex')));
-      stream.on('error', (err) => reject(err));
-    });
+    const { sha256 } = await this.calculateFileChecksums(filePath);
+    return sha256;
   }
 
   /**
@@ -237,9 +252,13 @@ export class DatabaseBackupService {
 
   /**
    * Validates an uncompressed or gzip-compressed SQL dump file end-to-end.
-   * Rejects empty, truncated, corrupted, or non-MySQL files.
+   * Rejects empty, truncated, corrupted, incomplete, or non-MySQL files.
    */
-  static async verifyArchiveAndSqlStructure(filePath, isGzip) {
+  static async verifyArchiveAndSqlStructure(
+    filePath,
+    isGzip,
+    { expectedTables = null, requireCompletionFooter = false } = {}
+  ) {
     return new Promise((resolve, reject) => {
       const readStream = fs.createReadStream(filePath);
       const sourceStream = isGzip ? readStream.pipe(zlib.createGunzip()) : readStream;
@@ -247,6 +266,20 @@ export class DatabaseBackupService {
       let totalBytes = 0;
       let headChunk = '';
       let tailChunk = '';
+      let lineRemainder = '';
+      const exportedTables = new Set();
+
+      const scanLineForObject = (line) => {
+        const tableMatch = line.match(/^CREATE TABLE (?:IF NOT EXISTS )?`([^`]+)`/i);
+        if (tableMatch?.[1]) {
+          exportedTables.add(tableMatch[1]);
+          return;
+        }
+        const viewMatch = line.match(/^CREATE (?:OR REPLACE )?(?:ALGORITHM=\S+ )?(?:DEFINER=\S+ )?(?:SQL SECURITY \S+ )?VIEW `([^`]+)`/i);
+        if (viewMatch?.[1]) {
+          exportedTables.add(viewMatch[1]);
+        }
+      };
 
       readStream.on('error', (err) => reject(new Error(`Failed to read backup file: ${err.message}`)));
       sourceStream.on('error', (err) => reject(new Error(`Backup archive is corrupted or truncated: ${err.message}`)));
@@ -258,9 +291,19 @@ export class DatabaseBackupService {
           headChunk += str.slice(0, 4096 - headChunk.length);
         }
         tailChunk = (tailChunk + str).slice(-4096);
+
+        const combined = lineRemainder + str;
+        const lines = combined.split(/\r?\n/);
+        lineRemainder = lines.pop() ?? '';
+        for (const line of lines) {
+          scanLineForObject(line);
+        }
       });
 
       sourceStream.on('end', () => {
+        if (lineRemainder) {
+          scanLineForObject(lineRemainder);
+        }
         if (totalBytes < 100) {
           return reject(new Error(`Backup SQL content is suspiciously small (${totalBytes} bytes).`));
         }
@@ -273,7 +316,31 @@ export class DatabaseBackupService {
         if (!hasHeader) {
           return reject(new Error('Backup content does not contain a valid MySQL dump header.'));
         }
-        resolve({ totalBytes, hasCompletionFooter: tailChunk.includes('Dump completed') });
+
+        const hasCompletionFooter =
+          tailChunk.includes('Dump completed') ||
+          tailChunk.includes('SET SQL_NOTES=@OLD_SQL_NOTES');
+        if (requireCompletionFooter && !hasCompletionFooter) {
+          return reject(new Error('Backup SQL content is incomplete: missing dump completion footer.'));
+        }
+
+        if (Array.isArray(expectedTables) && expectedTables.length > 0) {
+          const missingTables = expectedTables.filter((name) => !exportedTables.has(name));
+          if (missingTables.length > 0) {
+            return reject(
+              new Error(
+                `Backup SQL dump is missing ${missingTables.length} of ${expectedTables.length} database tables/views: ${missingTables.slice(0, 10).join(', ')}`
+              )
+            );
+          }
+        }
+
+        resolve({
+          totalBytes,
+          hasCompletionFooter,
+          exportedTableCount: exportedTables.size,
+          exportedTables: Array.from(exportedTables),
+        });
       });
     });
   }
@@ -424,16 +491,200 @@ export class DatabaseBackupService {
   }
 
   /**
+   * Resolves explicit backup engine, target environment, and connection settings.
+   * Fail-closed when targetEnv is 'testing': requires explicit TiDB testing config
+   * and refuses native mysqldump --single-transaction or production DB targets.
+   */
+  static resolveBackupConfig({ engine, targetEnv, env = process.env } = {}) {
+    const resolvedTargetEnv = String(targetEnv ?? env.BACKUP_TARGET_ENV ?? '').trim().toLowerCase();
+    const rawEngine = String(engine ?? env.BACKUP_ENGINE ?? BACKUP_CONSTANTS.BACKUP_ENGINES.AUTO).trim().toLowerCase();
+    const validEngines = new Set(Object.values(BACKUP_CONSTANTS.BACKUP_ENGINES));
+    if (!validEngines.has(rawEngine)) {
+      throw new Error(`Invalid BACKUP_ENGINE "${rawEngine}". Expected one of: ${Array.from(validEngines).join(', ')}.`);
+    }
+
+    if (resolvedTargetEnv === BACKUP_CONSTANTS.BACKUP_TARGET_ENVS.TESTING) {
+      const dbHost = String(env.DB_HOST || '').trim();
+      const dbPort = parseInt(env.DB_PORT, 10);
+      const dbUser = String(env.DB_USER || '').trim();
+      const dbPassword = env.DB_PASSWORD ?? '';
+      const dbDatabase = String(env.DB_DATABASE || '').trim();
+
+      if (!dbHost || !dbPort || !dbUser || !dbPassword || !dbDatabase) {
+        throw new Error('Testing backup requires explicit DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, and DB_DATABASE.');
+      }
+      if (dbDatabase === 'kucet_cms' || dbDatabase === 'kucet_event') {
+        throw new Error(`Testing backup refused: database "${dbDatabase}" is a protected production database name.`);
+      }
+      const expectedDb = String(env.BACKUP_EXPECTED_DATABASE || 'college_db').trim();
+      if (dbDatabase !== expectedDb) {
+        throw new Error(`Testing backup target mismatch: expected DB_DATABASE="${expectedDb}", got "${dbDatabase}".`);
+      }
+      if (!dbHost.includes('tidbcloud.com')) {
+        throw new Error('Testing backup refused: DB_HOST must explicitly target a TiDB Cloud endpoint.');
+      }
+      if (env.DB_SSL === 'false') {
+        throw new Error('Testing backup refused: TLS (DB_SSL) cannot be disabled for TiDB Cloud.');
+      }
+
+      const resolvedEngine =
+        rawEngine === BACKUP_CONSTANTS.BACKUP_ENGINES.AUTO
+          ? BACKUP_CONSTANTS.BACKUP_ENGINES.MYSQLDUMP_NPM
+          : rawEngine;
+
+      if (resolvedEngine !== BACKUP_CONSTANTS.BACKUP_ENGINES.MYSQLDUMP_NPM) {
+        throw new Error(
+          `Backup engine "${resolvedEngine}" is incompatible with TiDB testing backups. Use BACKUP_ENGINE=mysqldump-npm.`
+        );
+      }
+
+      return {
+        targetEnv: resolvedTargetEnv,
+        engine: resolvedEngine,
+        dbHost,
+        dbPort,
+        dbUser,
+        dbPassword,
+        dbDatabase,
+        isSsl: true,
+        isTiDB: true,
+      };
+    }
+
+    const dbHost = String(env.DB_HOST || '127.0.0.1').trim();
+    const dbPort = parseInt(env.DB_PORT, 10) || (dbHost.includes('tidbcloud.com') ? 4000 : 3306);
+    const dbUser = String(env.DB_USER || 'root').trim();
+    const dbPassword = env.DB_PASSWORD ?? '';
+    const dbDatabase = String(env.DB_DATABASE || 'kucet_cms').trim();
+    const isTiDB = dbHost.includes('tidbcloud.com');
+    const isSsl = env.DB_SSL === 'true' || isTiDB;
+
+    return {
+      targetEnv: resolvedTargetEnv || 'default',
+      engine: rawEngine,
+      dbHost,
+      dbPort,
+      dbUser,
+      dbPassword,
+      dbDatabase,
+      isSsl,
+      isTiDB,
+    };
+  }
+
+  /**
+   * Inspects live database object inventory (tables, views, triggers, routines, events)
+   * over TLS so completeness can be verified against the generated SQL dump.
+   */
+  static async inspectDatabaseInventory({ host, port, user, password, database, sslEnabled }) {
+    const mysql2 = await import('mysql2/promise');
+    const conn = await mysql2.createConnection({
+      host,
+      port,
+      user,
+      password,
+      database,
+      ssl: sslEnabled ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined,
+    });
+
+    try {
+      const [tableRows] = await conn.query(`SHOW FULL TABLES FROM \`${database.replace(/`/g, '')}\``);
+      const baseTables = [];
+      const views = [];
+      for (const row of tableRows || []) {
+        const values = Object.values(row);
+        const name = values[0];
+        const tableType = String(values[1] || 'BASE TABLE').toUpperCase();
+        if (tableType === 'VIEW') {
+          views.push(name);
+        } else {
+          baseTables.push(name);
+        }
+      }
+
+      const [triggers] = await conn.query(`SHOW TRIGGERS FROM \`${database.replace(/`/g, '')}\``);
+      const [procedures] = await conn.query('SHOW PROCEDURE STATUS WHERE Db = ?', [database]);
+      const [functions] = await conn.query('SHOW FUNCTION STATUS WHERE Db = ?', [database]);
+      const [events] = await conn.query(`SHOW EVENTS FROM \`${database.replace(/`/g, '')}\``);
+
+      return {
+        tableNames: [...baseTables, ...views],
+        baseTableCount: baseTables.length,
+        viewCount: views.length,
+        totalTableCount: baseTables.length + views.length,
+        triggerCount: Array.isArray(triggers) ? triggers.length : 0,
+        procedureCount: Array.isArray(procedures) ? procedures.length : 0,
+        functionCount: Array.isArray(functions) ? functions.length : 0,
+        eventCount: Array.isArray(events) ? events.length : 0,
+      };
+    } finally {
+      await conn.end();
+    }
+  }
+
+  /**
+   * Executes pure-JavaScript mysqldump npm engine over TLS without --single-transaction
+   * or SAVEPOINT sp lock-cycling, streaming rows to disk in 500-row batches.
+   * Note: Tables are dumped sequentially without a cross-table snapshot transaction.
+   */
+  static async dumpWithNpmMysqldump({ host, port, user, password, database, sslEnabled, outSqlPath }) {
+    try {
+      await mysqldump({
+        connection: {
+          host,
+          port,
+          user,
+          password,
+          database,
+          ssl: sslEnabled ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined,
+        },
+        dumpToFile: outSqlPath,
+        dump: {
+          schema: {
+            format: false,
+            autoIncrement: true,
+            engine: true,
+            table: { ifNotExist: false, dropIfExist: true, charset: true },
+            view: { createOrReplace: true },
+          },
+          data: {
+            format: false,
+            verbose: true,
+            lockTables: false,
+            returnFromFunction: false,
+            maxRowsPerInsertStatement: 500,
+          },
+          trigger: {
+            delimiter: ';;',
+            dropIfExist: true,
+            definer: false,
+          },
+        },
+      });
+    } catch (err) {
+      const details = [err?.code, err?.errno ? `errno=${err.errno}` : null, err?.sqlState ? `sqlState=${err.sqlState}` : null]
+        .filter(Boolean)
+        .join(', ');
+      const suffix = details ? ` (${details})` : '';
+      throw new Error(`mysqldump-npm failed: ${err?.message || 'unknown error'}${suffix}`);
+    }
+  }
+
+  /**
    * Creates a consistent database backup atomically and verifies integrity before publishing.
    */
   static async createBackup(options = {}) {
     const {
       triggeredBy = 'SYSTEM_CRON',
       type = BACKUP_CONSTANTS.BACKUP_TYPES.SCHEDULED,
+      engine,
+      targetEnv,
       _holdingLock = false,
     } = options;
 
     const startTime = Date.now();
+    const startedAt = new Date(startTime).toISOString();
+    const config = this.resolveBackupConfig({ engine, targetEnv });
     const backupDir = this.getBackupDirectory({ requireWritable: true });
     if (!_holdingLock) {
       this.acquireLock(`backup-${type.toLowerCase()}`);
@@ -442,15 +693,28 @@ export class DatabaseBackupService {
     const timestampStr = this.formatTimestamp();
     const uniqueSuffix = crypto.randomBytes(3).toString('hex');
     const suffix = type === BACKUP_CONSTANTS.BACKUP_TYPES.EMERGENCY_PRE_RESTORE ? '_emergency_pre_restore' : '';
-    const finalFilename = `${BACKUP_CONSTANTS.FILENAME_PREFIX}${timestampStr}${suffix}.sql.gz`;
+    const filenamePrefix =
+      config.targetEnv === BACKUP_CONSTANTS.BACKUP_TARGET_ENVS.TESTING
+        ? `${BACKUP_CONSTANTS.CLOUDINARY_TESTING_PREFIX}${config.dbDatabase}_`
+        : BACKUP_CONSTANTS.FILENAME_PREFIX;
+    const finalFilename = `${filenamePrefix}${timestampStr}${suffix}.sql.gz`;
     const finalFilePath = path.join(backupDir, finalFilename);
     const tempSqlPath = path.join(backupDir, `.tmp_${finalFilename}.${uniqueSuffix}.sql`);
     const tempGzPath = path.join(backupDir, `.tmp_${finalFilename}.${uniqueSuffix}.gz`);
 
     let logId = null;
+    let usedEngine = config.engine;
+    let inventory = null;
 
     try {
-      logger.info({ finalFilename, type, triggeredBy }, '[DatabaseBackupService] Starting database backup');
+      if (fs.existsSync(finalFilePath)) {
+        throw new Error(`Refusing to overwrite existing backup file: ${finalFilename}`);
+      }
+
+      logger.info(
+        { finalFilename, type, triggeredBy, engine: config.engine, targetEnv: config.targetEnv, database: config.dbDatabase },
+        '[DatabaseBackupService] Starting database backup'
+      );
 
       // 1. Verify DB reachability
       await this.testConnection();
@@ -470,47 +734,84 @@ export class DatabaseBackupService {
         logger.warn({ err: dbLogErr.message }, '[DatabaseBackupService] Initial log insertion warning');
       }
 
-      // 3. Database Dump (native mysqldump preferred; npm fallback if unavailable)
-      const dbHost = process.env.DB_HOST || '127.0.0.1';
-      const dbPort = parseInt(process.env.DB_PORT, 10) || 3306;
-      const dbUser = process.env.DB_USER || 'root';
-      const dbPassword = process.env.DB_PASSWORD || '';
-      const dbDatabase = process.env.DB_DATABASE || 'kucet_cms';
-      const isSsl = process.env.DB_SSL === 'true' || dbHost.includes('tidbcloud.com');
-
-      const usedNative = await this.dumpWithNativeCli({
-        host: dbHost,
-        port: dbPort,
-        user: dbUser,
-        password: dbPassword,
-        database: dbDatabase,
-        sslEnabled: isSsl,
-        outSqlPath: tempSqlPath,
-      });
-
-      if (!usedNative) {
-        await mysqldump({
-          connection: {
-            host: dbHost,
-            port: dbPort,
-            user: dbUser,
-            password: dbPassword,
-            database: dbDatabase,
-            ssl: isSsl ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined,
-          },
-          dumpToFile: tempSqlPath,
-          dump: {
-            schema: { table: { dropIfExist: true } },
-            data: { maxRowsPerInsertStatement: 500 },
-          },
+      // 3. Database Dump (explicit engine selection; testing TiDB uses mysqldump-npm exclusively)
+      if (config.engine === BACKUP_CONSTANTS.BACKUP_ENGINES.MYSQLDUMP_NPM) {
+        inventory = await this.inspectDatabaseInventory({
+          host: config.dbHost,
+          port: config.dbPort,
+          user: config.dbUser,
+          password: config.dbPassword,
+          database: config.dbDatabase,
+          sslEnabled: config.isSsl,
         });
+        if (inventory.procedureCount > 0 || inventory.functionCount > 0 || inventory.eventCount > 0) {
+          logger.warn(
+            {
+              procedureCount: inventory.procedureCount,
+              functionCount: inventory.functionCount,
+              eventCount: inventory.eventCount,
+            },
+            '[DatabaseBackupService] mysqldump-npm does not export stored routines or scheduled events'
+          );
+        }
+        await this.dumpWithNpmMysqldump({
+          host: config.dbHost,
+          port: config.dbPort,
+          user: config.dbUser,
+          password: config.dbPassword,
+          database: config.dbDatabase,
+          sslEnabled: config.isSsl,
+          outSqlPath: tempSqlPath,
+        });
+        usedEngine = BACKUP_CONSTANTS.BACKUP_ENGINES.MYSQLDUMP_NPM;
+      } else if (config.engine === BACKUP_CONSTANTS.BACKUP_ENGINES.NATIVE_CLI) {
+        const usedNative = await this.dumpWithNativeCli({
+          host: config.dbHost,
+          port: config.dbPort,
+          user: config.dbUser,
+          password: config.dbPassword,
+          database: config.dbDatabase,
+          sslEnabled: config.isSsl,
+          outSqlPath: tempSqlPath,
+        });
+        if (!usedNative) {
+          throw new Error('Native mysqldump CLI binary is unavailable (BACKUP_ENGINE=native-cli refuses silent fallback).');
+        }
+        usedEngine = BACKUP_CONSTANTS.BACKUP_ENGINES.NATIVE_CLI;
+      } else {
+        const usedNative = await this.dumpWithNativeCli({
+          host: config.dbHost,
+          port: config.dbPort,
+          user: config.dbUser,
+          password: config.dbPassword,
+          database: config.dbDatabase,
+          sslEnabled: config.isSsl,
+          outSqlPath: tempSqlPath,
+        });
+        if (usedNative) {
+          usedEngine = BACKUP_CONSTANTS.BACKUP_ENGINES.NATIVE_CLI;
+        } else {
+          await this.dumpWithNpmMysqldump({
+            host: config.dbHost,
+            port: config.dbPort,
+            user: config.dbUser,
+            password: config.dbPassword,
+            database: config.dbDatabase,
+            sslEnabled: config.isSsl,
+            outSqlPath: tempSqlPath,
+          });
+          usedEngine = BACKUP_CONSTANTS.BACKUP_ENGINES.MYSQLDUMP_NPM;
+        }
       }
 
       // 4. Validate exported SQL file before compressing
       if (!fs.existsSync(tempSqlPath)) {
-        throw new Error('mysqldump failed: temporary SQL file was not generated.');
+        throw new Error(`${usedEngine} failed: temporary SQL file was not generated.`);
       }
-      await this.verifyArchiveAndSqlStructure(tempSqlPath, false);
+      const sqlValidation = await this.verifyArchiveAndSqlStructure(tempSqlPath, false, {
+        expectedTables: inventory?.tableNames || null,
+        requireCompletionFooter: usedEngine === BACKUP_CONSTANTS.BACKUP_ENGINES.MYSQLDUMP_NPM,
+      });
 
       // 5. Compress to .tmp.gz
       await new Promise((resolve, reject) => {
@@ -531,10 +832,13 @@ export class DatabaseBackupService {
       }
 
       // 6. Verify compressed archive integrity BEFORE computing checksum and publishing
-      await this.verifyArchiveAndSqlStructure(tempGzPath, true);
+      const gzValidation = await this.verifyArchiveAndSqlStructure(tempGzPath, true, {
+        expectedTables: inventory?.tableNames || null,
+        requireCompletionFooter: usedEngine === BACKUP_CONSTANTS.BACKUP_ENGINES.MYSQLDUMP_NPM,
+      });
 
-      // 7. Calculate SHA-256 Checksum of verified compressed backup
-      const sha256Checksum = await this.calculateFileSha256(tempGzPath);
+      // 7. Calculate SHA-256 and MD5 Checksums of verified compressed backup
+      const { sha256: sha256Checksum, md5: md5Checksum } = await this.calculateFileChecksums(tempGzPath);
       const compressedSize = fs.statSync(tempGzPath).size;
 
       // 8. Atomic publish (.sql.gz + .sha256) with least-privilege permissions (0640)
@@ -551,6 +855,12 @@ export class DatabaseBackupService {
       } catch (_e) { /* ignore fs limitation */ }
 
       const durationMs = Date.now() - startTime;
+      const completedAt = new Date().toISOString();
+      const tableCount = inventory?.totalTableCount ?? gzValidation.exportedTableCount ?? sqlValidation.exportedTableCount;
+      const consistencyGuaranteed = usedEngine !== BACKUP_CONSTANTS.BACKUP_ENGINES.MYSQLDUMP_NPM;
+      const consistencyNote = consistencyGuaranteed
+        ? 'Single-transaction consistent snapshot (--single-transaction).'
+        : 'Sequential per-table TiDB MVCC read via mysqldump-npm (no cross-table snapshot transaction).';
 
       // 9. Retention Pruning (14 days; skip during emergency pre-restore to avoid touching files mid-restore)
       const pruneReport =
@@ -562,13 +872,19 @@ export class DatabaseBackupService {
       this.writeLocalStatus(BACKUP_CONSTANTS.STATUS_FILE, {
         status: BACKUP_CONSTANTS.STATUS.SUCCESS,
         filename: finalFilename,
-        database: dbDatabase,
+        database: config.dbDatabase,
+        environment: config.targetEnv,
+        engine: usedEngine,
+        tableCount,
         sizeBytes: compressedSize,
         checksum: sha256Checksum,
+        md5: md5Checksum,
+        consistencyGuaranteed,
         type,
         triggeredBy: String(triggeredBy),
         durationMs,
-        completedAt: new Date().toISOString(),
+        startedAt,
+        completedAt,
       });
 
       if (logId) {
@@ -587,22 +903,44 @@ export class DatabaseBackupService {
 
       logger.info({
         finalFilename,
+        engine: usedEngine,
+        targetEnv: config.targetEnv,
+        tableCount,
         sizeBytes: compressedSize,
         checksum: sha256Checksum,
+        md5: md5Checksum,
         durationMs,
         prunedCount: pruneReport.prunedCount,
       }, '[DatabaseBackupService] Database backup completed successfully');
 
       return {
         success: true,
+        logId,
         filename: finalFilename,
+        database: config.dbDatabase,
+        environment: config.targetEnv,
+        engine: usedEngine,
+        tableCount,
+        baseTableCount: inventory?.baseTableCount ?? tableCount,
+        viewCount: inventory?.viewCount ?? 0,
+        triggerCount: inventory?.triggerCount ?? 0,
+        procedureCount: inventory?.procedureCount ?? 0,
+        functionCount: inventory?.functionCount ?? 0,
+        eventCount: inventory?.eventCount ?? 0,
         sizeBytes: compressedSize,
+        uncompressedBytes: sqlValidation.totalBytes,
         checksum: sha256Checksum,
+        md5: md5Checksum,
+        hasCompletionFooter: gzValidation.hasCompletionFooter,
+        consistencyGuaranteed,
+        consistencyNote,
+        startedAt,
+        completedAt,
         durationMs,
         pruneReport,
       };
     } catch (error) {
-      logger.error({ err: error.message, finalFilename }, '[DatabaseBackupService] Backup creation failed');
+      logger.error({ err: error.message, finalFilename, engine: usedEngine }, '[DatabaseBackupService] Backup creation failed');
 
       for (const tmp of [tempSqlPath, tempGzPath]) {
         if (fs.existsSync(/*turbopackIgnore: true*/ tmp)) {
@@ -613,10 +951,14 @@ export class DatabaseBackupService {
       this.writeLocalStatus(BACKUP_CONSTANTS.STATUS_FILE, {
         status: BACKUP_CONSTANTS.STATUS.FAILED,
         filename: finalFilename,
+        database: config.dbDatabase,
+        environment: config.targetEnv,
+        engine: usedEngine,
         error: error.message,
         type,
         triggeredBy: String(triggeredBy),
         durationMs: Date.now() - startTime,
+        startedAt,
         completedAt: new Date().toISOString(),
       });
 

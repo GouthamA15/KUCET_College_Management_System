@@ -9,6 +9,7 @@ on:
 jobs:
   backup:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -22,9 +23,16 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Backup Script
+      - name: Run Testing TiDB Backup, Validation & Cloudinary Verification
         run: npm run db:backup
         env:
+          BACKUP_TARGET_ENV: testing
+          BACKUP_ENGINE: mysqldump-npm
+          BACKUP_EXPECTED_DATABASE: college_db
+          BACKUP_UPLOAD_CLOUDINARY: 'true'
+          BACKUP_CLEANUP_LOCAL_AFTER_REMOTE_VERIFY: 'true'
+          BACKUP_NOTIFY_ON_SUCCESS: 'true'
+          GITHUB_RUN_ID: ${{ github.run_id }}
           DB_HOST: ${{ secrets.DB_HOST }}
           DB_USER: ${{ secrets.DB_USER }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
