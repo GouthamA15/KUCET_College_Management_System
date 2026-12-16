@@ -156,10 +156,6 @@ export default function ResetPassword() {
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans relative">
-      {/* Strict referrer policy prevents reset token leakage in Referer headers */}
-      <head>
-        <meta name="referrer" content="strict-origin-when-cross-origin" />
-      </head>
       <HeaderMobileView />
       <Header />
       <ClientShell />

@@ -289,6 +289,43 @@ export async function checkRateLimit(key, limit, windowSeconds, options = {}) {
 }
 
 /**
+ * Clears a rate-limit key across all configured stores (Redis, TCP Redis, MySQL, memory).
+ * Used to clear account lockouts after a verified password reset.
+ */
+export async function resetRateLimit(key) {
+  if (!key) return;
+  const rlRedis = _getRedisClient();
+  if (rlRedis) {
+    try {
+      await rlRedis.del(`@upstash/ratelimit/kucet:${key}`);
+    } catch (err) {
+      logger.warn({ err: err?.message }, '[RATE_LIMIT_RESET_REDIS_ERROR]');
+    }
+  }
+
+  if (process.env.REDIS_URL) {
+    try {
+      const tcpRedis = await _getTcpRedisClient();
+      if (tcpRedis) {
+        await tcpRedis.del(`@kucet/ratelimit:${key}`);
+      }
+    } catch (err) {
+      logger.warn({ err: err?.message }, '[RATE_LIMIT_RESET_TCP_REDIS_ERROR]');
+    }
+  }
+
+  if (db?.delete) {
+    try {
+      await db.delete(rateLimits).where(eq(rateLimits.key_name, key));
+    } catch (err) {
+      logger.warn({ err: err?.message }, '[RATE_LIMIT_RESET_DB_ERROR]');
+    }
+  }
+
+  _memoryCache.delete(key);
+}
+
+/**
  * Generates a Tiered Rate Limit Key combining IP, User-Agent, and optional discriminator (e.g. email).
  * Prevents locking out an entire campus sharing a single NAT IP.
  */

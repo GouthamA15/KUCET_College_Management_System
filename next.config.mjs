@@ -102,6 +102,15 @@ const nextConfig = {
         headers: securityHeaders,
       },
       {
+        source: '/reset-password/:path*',
+        headers: [
+          {
+            key: 'Referrer-Policy',
+            value: 'no-referrer',
+          },
+        ],
+      },
+      {
         // Static strict CSP fallback (no unsafe-inline / no unsafe-eval in production)
         // for API/static routes bypassed by src/proxy.js; dynamic HTML routes receive
         // per-request nonce CSP directly from src/proxy.js.

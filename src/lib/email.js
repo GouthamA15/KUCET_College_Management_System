@@ -9,11 +9,43 @@ const BORDER_COLOR = '#e5e7eb';
 
 // Derive base URL from environment for all links
 export const getBaseUrl = () => {
-  let envUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
+  let envUrl = (process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000').trim().replace(/\/+$/, '');
   if (envUrl.includes('localhost') && envUrl.startsWith('https://')) {
     envUrl = envUrl.replace('https://', 'http://');
   }
   return envUrl;
+};
+
+/**
+ * Resolves the trusted application base URL for password-reset links.
+ * Never derives URLs from untrusted request Host/Origin headers.
+ * Enforces HTTPS in production unless running on localhost.
+ */
+export const getTrustedResetBaseUrl = () => {
+  const raw = process.env.NEXT_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
+  const workingEnv = (process.env.NEXT_PUBLIC_WORKING_ENV || '').trim().toLowerCase();
+  const isProd = process.env.NODE_ENV === 'production' && !['staging', 'testing', 'preview', 'development'].includes(workingEnv);
+
+  if (!raw) {
+    if (isProd) {
+      throw new Error('[RESET_LINK_CONFIG_ERROR] NEXT_PUBLIC_BASE_URL must be configured in production.');
+    }
+    return 'http://localhost:3000';
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('[RESET_LINK_CONFIG_ERROR] NEXT_PUBLIC_BASE_URL is not a valid URL.');
+  }
+
+  const isLocal = ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname);
+  if (isProd && (parsed.protocol !== 'https:' || isLocal)) {
+    throw new Error('[RESET_LINK_CONFIG_ERROR] Production reset links require a non-local HTTPS NEXT_PUBLIC_BASE_URL.');
+  }
+
+  return raw;
 };
 
 /**

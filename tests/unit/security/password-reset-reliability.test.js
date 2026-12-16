@@ -38,6 +38,7 @@ vi.mock('@/db', () => ({
 // Mock rate-limit
 vi.mock('@/lib/rate-limit', () => ({
   checkRateLimit: vi.fn().mockResolvedValue({ success: true }),
+  resetRateLimit: vi.fn().mockResolvedValue(undefined),
   getTieredKey: vi.fn().mockReturnValue('mock_tiered_key'),
 }));
 

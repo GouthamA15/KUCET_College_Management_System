@@ -110,18 +110,16 @@ export default function LoginPanel({ activePanel, onClose, _onStudentLogin, vari
     setStudentNotice(null);
     const toastId = toast.loading('Logging in...');
     try {
-      // convert DD-MM-YYYY -> YYYY-MM-DD for server
-      let dobForServer = '';
-      if (studentForm.dob) {
-        const p = studentForm.dob.split('-');
-        if (p.length === 3) {
-          const dd = p[0].padStart(2, '0');
-          const mm = p[1].padStart(2, '0');
-          const yyyy = p[2];
-          dobForServer = `${yyyy}-${mm}-${dd}`;
-        } else {
-          dobForServer = studentForm.dob;
-        }
+      // Only convert DD-MM-YYYY -> YYYY-MM-DD when the input strictly matches a date pattern.
+      // Never mangle passwords that happen to contain two hyphens (e.g. "Pass-123-!").
+      let dobForServer = studentForm.dob || '';
+      const trimmedDob = dobForServer.trim();
+      const dobMatch = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(trimmedDob);
+      if (dobMatch) {
+        const dd = dobMatch[1].padStart(2, '0');
+        const mm = dobMatch[2].padStart(2, '0');
+        const yyyy = dobMatch[3];
+        dobForServer = `${yyyy}-${mm}-${dd}`;
       }
 
       const res = await fetch('/api/student/login', {
@@ -337,52 +335,20 @@ export default function LoginPanel({ activePanel, onClose, _onStudentLogin, vari
     };
 
     try {
-      // First, check eligibility explicitly (GET)
-      setFpIsCheckingStatus(true);
-      const statusResponse = await fetch(`/api/auth/forgot-password/student?rollno=${encodeURIComponent(rn)}`);
-      const statusData = await parseJsonResponse(statusResponse);
+      const response = await fetch('/api/auth/forgot-password/student', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rollno: rn }),
+      });
+      const data = await parseJsonResponse(response);
+      const serverMessage = data?.message || data?.error || 'Unable to process your request. Please try again.';
 
-      if (!statusResponse.ok) {
-        const statusMessage = statusData?.error || statusData?.message || 'Unable to verify student status.';
-        toast.error(statusMessage);
-        setFpDisplayMessage(statusMessage);
-        return;
-      }
-
-      if (statusData && statusData.is_email_verified && statusData.has_password_set) {
-        // Eligible: send reset link (POST)
-        const response = await fetch('/api/auth/forgot-password/student', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rollno: rn }),
-        });
-        const data = await parseJsonResponse(response);
-        const serverMessage = data?.message || data?.error || 'Unable to process your request. Please try again.';
-
-        if (response.ok) {
-          toast.success(serverMessage);
-          setFpDisplayMessage(serverMessage);
-        } else {
-          toast.error(serverMessage);
-          setFpDisplayMessage(serverMessage);
-        }
-      } else if (statusData && !statusData.has_password_set) {
-        // Not eligible: account is still on initial Date of Birth
-        setFpShowDOBLoginMessage(true);
-        setFpDisplayMessage(
-          "Your account is set to first-time login. Please log in using your Date of Birth in DD-MM-YYYY format (for example, 05-09-2007) as your password. Once logged in, you can set a permanent password."
-        );
-      } else if (statusData && !statusData.is_email_verified) {
-        // Has password, but institutional email is unverified
-        setFpShowDOBLoginMessage(true);
-        setFpDisplayMessage(
-          "Your institutional email has not been verified yet, so a password reset link cannot be sent. Please log in with your current password, or contact the college administration to verify your email."
-        );
+      if (response.ok) {
+        toast.success(serverMessage);
+        setFpDisplayMessage(serverMessage);
       } else {
-        setFpShowDOBLoginMessage(true);
-        setFpDisplayMessage(
-          "Password reset is not available for this roll number. Please log in using your Date of Birth in DD-MM-YYYY format, or contact student support."
-        );
+        toast.error(serverMessage);
+        setFpDisplayMessage(serverMessage);
       }
     } catch (_error) {
       const netMsg = 'Unable to connect to the server. Please check your internet connection and try again.';
@@ -401,7 +367,8 @@ export default function LoginPanel({ activePanel, onClose, _onStudentLogin, vari
     setFpEmailMessage('');
 
     try {
-      const response = await fetch('/api/auth/forgot-password/staff', {
+      const endpoint = activePanel === 'admin' ? '/api/auth/forgot-password/admin' : '/api/auth/forgot-password/staff';
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: fpEmail }),

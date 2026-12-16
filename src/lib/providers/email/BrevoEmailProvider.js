@@ -1,6 +1,6 @@
 import EmailProvider from './EmailProvider';
 import { getBreaker } from '@/lib/utils/CircuitBreaker';
-import { resolveBrevoCategoryConfig, isValidEmailCategory } from '@/lib/email-categories';
+import { resolveBrevoCategoryConfig, isValidEmailCategory, checkEmailDeliveryPolicy } from '@/lib/email-categories';
 import logger from '@/lib/logger';
 
 function maskEmail(email) {
@@ -37,6 +37,25 @@ export default class BrevoEmailProvider extends EmailProvider {
     let resolvedReplyTo;
     let categoryName;
     let breakerName;
+
+    const deliveryPolicy = checkEmailDeliveryPolicy(category);
+    if (!deliveryPolicy.allowed) {
+      logger.warn(
+        {
+          category: category || 'UNCATEGORIZED',
+          to: maskEmail(to),
+          reason: deliveryPolicy.reason,
+          env: deliveryPolicy.envName,
+        },
+        '[EMAIL_SUPPRESSED] Email delivery blocked by environment/kill-switch policy'
+      );
+      return {
+        success: true,
+        suppressed: true,
+        reason: deliveryPolicy.reason,
+        message: 'Email delivery suppressed by environment policy.'
+      };
+    }
 
     try {
       if (category) {
@@ -103,10 +122,16 @@ export default class BrevoEmailProvider extends EmailProvider {
 
         if (response.ok) {
           logger.info(
-            { category: categoryName, to: maskEmail(to), sender: maskEmail(senderEmail), subject },
+            {
+              category: categoryName,
+              to: maskEmail(to),
+              sender: maskEmail(senderEmail),
+              subject,
+              messageId: data?.messageId || null,
+            },
             '[EMAIL_SUCCESS] Message sent via Brevo API'
           );
-          return { success: true, message: 'Email sent successfully.' };
+          return { success: true, message: 'Email sent successfully.', messageId: data?.messageId || null };
         } else {
           logger.error(
             { category: categoryName, to: maskEmail(to), sender: maskEmail(senderEmail), status: response.status, data },

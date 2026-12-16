@@ -102,6 +102,41 @@ export function isValidEmailCategory(category) {
 }
 
 /**
+ * Evaluates whether real Brevo email delivery is permitted in the current environment.
+ * - Blocks PASSWORD_RECOVERY emails when DISABLE_PASSWORD_RESET_EMAILS === 'true' (kill switch).
+ * - Suppresses real email delivery in non-production environments (development, staging, testing, preview)
+ *   unless ALLOW_NONPROD_EMAIL_DELIVERY === 'true'.
+ *
+ * @param {string} [category]
+ * @returns {{ allowed: boolean, reason: string | null, envName: string }}
+ */
+export function checkEmailDeliveryPolicy(category) {
+  const workingEnv = (process.env.NEXT_PUBLIC_WORKING_ENV || '').trim().toLowerCase();
+  const nodeEnv = (process.env.NODE_ENV || 'production').trim().toLowerCase();
+  const envName = workingEnv || nodeEnv;
+
+  if (category === EMAIL_CATEGORIES.PASSWORD_RECOVERY && process.env.DISABLE_PASSWORD_RESET_EMAILS === 'true') {
+    return { allowed: false, reason: 'KILL_SWITCH', envName };
+  }
+
+  const isPreview =
+    process.env.RENDER_PULL_REQUEST === 'true' ||
+    process.env.IS_PULL_REQUEST === 'true' ||
+    workingEnv === 'preview';
+
+  if (isPreview && process.env.ALLOW_NONPROD_EMAIL_DELIVERY !== 'true') {
+    return { allowed: false, reason: 'PREVIEW_ENV', envName };
+  }
+
+  const isNonProdWorkingEnv = ['staging', 'testing', 'development'].includes(workingEnv);
+  if ((isNonProdWorkingEnv || nodeEnv === 'development') && process.env.ALLOW_NONPROD_EMAIL_DELIVERY !== 'true') {
+    return { allowed: false, reason: 'NON_PROD_ENV', envName };
+  }
+
+  return { allowed: true, reason: null, envName };
+}
+
+/**
  * Resolves the server-side Brevo API key for a specified category.
  *
  * Rules:
