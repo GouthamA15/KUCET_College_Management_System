@@ -26,7 +26,8 @@ export class InternshipOpportunityService {
         if (!studentBranch) studentBranch = String(rollInfo.branch || '').toUpperCase();
         if (!studentYear) {
           const entryYearNum = Number(rollInfo.entryYear);
-          studentYear = `${entryYearNum}-${(entryYearNum + 1).toString().slice(-2)}`;
+          const cohortStart = rollInfo.admissionType === 'Lateral' ? entryYearNum - 1 : entryYearNum;
+          studentYear = `${cohortStart}-${(cohortStart + 1).toString().slice(-2)}`;
         }
       }
     }

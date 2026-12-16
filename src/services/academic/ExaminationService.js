@@ -289,26 +289,47 @@ export class ExaminationService {
       }
     }
 
-    // Pending backlog subjects from prior attempts (excluding Sem 1-2 for lateral students)
-    const backlogRows = await db
-      .select()
-      .from(studentCourseAttempts)
-      .where(
-        and(
-          eq(studentCourseAttempts.student_id, student.id),
-          inArray(studentCourseAttempts.result_status, ['FAIL', 'ABSENT']),
-          eq(studentCourseAttempts.is_backlog_cleared, false)
+    // Pending backlog subjects from prior attempts (excluding Sem 1-2 for lateral students
+    // and excluding any subject the student has already passed/exempted)
+    const [backlogRows, passedRows] = await Promise.all([
+      db
+        .select()
+        .from(studentCourseAttempts)
+        .where(
+          and(
+            eq(studentCourseAttempts.student_id, student.id),
+            inArray(studentCourseAttempts.result_status, ['FAIL', 'ABSENT']),
+            eq(studentCourseAttempts.is_backlog_cleared, false)
+          )
         )
-      )
-      .orderBy(asc(studentCourseAttempts.subject_semester), asc(studentCourseAttempts.subject_code));
+        .orderBy(asc(studentCourseAttempts.subject_semester), asc(studentCourseAttempts.subject_code)),
+      db
+        .select({
+          subject_code: studentCourseAttempts.subject_code,
+          subject_semester: studentCourseAttempts.subject_semester,
+        })
+        .from(studentCourseAttempts)
+        .where(
+          and(
+            eq(studentCourseAttempts.student_id, student.id),
+            inArray(studentCourseAttempts.result_status, ['PASS', 'EXEMPTED'])
+          )
+        ),
+    ]);
+
+    const passedSubjectKeys = new Set(
+      (passedRows || []).map((p) => `${p.subject_semester}:${p.subject_code}`)
+    );
 
     const backlogMap = new Map();
     for (const row of backlogRows) {
       if (entryType === 'LATERAL' && Number(row.subject_semester) < 3) continue;
-      const existing = backlogMap.get(row.subject_code);
+      const key = `${row.subject_semester}:${row.subject_code}`;
+      if (passedSubjectKeys.has(key)) continue;
+      const existing = backlogMap.get(key);
       const nextAttemptNum = Number(row.attempt_number || 1) + 1;
       if (!existing || nextAttemptNum > existing.attempt_number) {
-        backlogMap.set(row.subject_code, {
+        backlogMap.set(key, {
           subject_code: row.subject_code,
           subject_name: row.subject_code,
           subject_semester: row.subject_semester,
@@ -321,6 +342,21 @@ export class ExaminationService {
     }
 
     const backlogSubjects = session.session_type === 'REGULAR' ? [] : Array.from(backlogMap.values());
+    if (backlogSubjects.length > 0) {
+      const backlogCodes = Array.from(new Set(backlogSubjects.map((b) => b.subject_code)));
+      const subNameRows = await db
+        .select({
+          subject_code: syllabusSubjects.subject_code,
+          subject_name: syllabusSubjects.subject_name,
+        })
+        .from(syllabusSubjects)
+        .where(inArray(syllabusSubjects.subject_code, backlogCodes))
+        .catch(() => []);
+      const nameMap = new Map((subNameRows || []).map((s) => [s.subject_code, s.subject_name]));
+      for (const b of backlogSubjects) {
+        b.subject_name = nameMap.get(b.subject_code) || b.subject_code;
+      }
+    }
 
     // Attendance eligibility snapshot
     const attendance = await this.getAttendanceSnapshot({
@@ -447,6 +483,12 @@ export class ExaminationService {
     const registrationType =
       regularCount > 0 && backlogCount > 0 ? 'MIXED' : backlogCount > 0 ? 'SUPPLEMENTARY' : 'REGULAR';
 
+    // Supplementary-only submissions (no regular subjects selected) remain attendance-eligible even if current-sem attendance is N/A
+    const effectiveAttendanceEligible =
+      registrationType === 'SUPPLEMENTARY' && attendance.percent === null
+        ? true
+        : Boolean(attendance.eligible);
+
     const regFee = regularCount > 0 ? Number(session.exam_fee_regular || 0) : 0;
     const suppFee = backlogCount * Number(session.exam_fee_supplementary_per_subject || 0);
     const totalFeeAmount = roundHalfUp2(regFee + suppFee);
@@ -484,7 +526,7 @@ export class ExaminationService {
         total_fee_amount: totalFeeAmount.toFixed(2),
         fee_clearance_status: feeStatus,
         payment_ref: paymentRef ? String(paymentRef).trim() : null,
-        attendance_eligible: Boolean(attendance.eligible),
+        attendance_eligible: effectiveAttendanceEligible,
         attendance_percent_snapshot: attendance.percent !== null ? attendance.percent.toFixed(2) : null,
         submitted_at: now,
       });
@@ -660,72 +702,78 @@ export class ExaminationService {
       throw err;
     }
 
-    // Check if an active (ISSUED) hall ticket already exists for this registration
-    const existingActive = await db.query.hallTickets.findFirst({
-      where: and(
-        eq(hallTickets.registration_id, reg.id),
-        eq(hallTickets.status, 'ISSUED')
-      ),
-    });
-    if (existingActive) {
-      return existingActive;
-    }
+    return await db.transaction(async (tx) => {
+      if (typeof tx.execute === 'function') {
+        await tx.execute(sql`SELECT id FROM exam_registrations WHERE id = ${reg.id} FOR UPDATE`);
+      }
 
-    const subjects = await db
-      .select()
-      .from(examRegistrationSubjects)
-      .where(eq(examRegistrationSubjects.registration_id, reg.id))
-      .orderBy(asc(examRegistrationSubjects.subject_semester), asc(examRegistrationSubjects.subject_code));
+      // Check if an active (ISSUED) hall ticket already exists for this registration
+      const existingActive = await tx.query.hallTickets.findFirst({
+        where: and(
+          eq(hallTickets.registration_id, reg.id),
+          eq(hallTickets.status, 'ISSUED')
+        ),
+      });
+      if (existingActive) {
+        return existingActive;
+      }
 
-    if (subjects.length === 0) {
-      const err = new Error('Hall ticket denied: no registered subjects found.');
-      err.status = 400;
-      throw err;
-    }
+      const subjects = await tx
+        .select()
+        .from(examRegistrationSubjects)
+        .where(eq(examRegistrationSubjects.registration_id, reg.id))
+        .orderBy(asc(examRegistrationSubjects.subject_semester), asc(examRegistrationSubjects.subject_code));
 
-    const yearPrefix = String(session.academic_year).slice(0, 4);
-    const shortRand = crypto.randomBytes(3).toString('hex').toUpperCase();
-    const htNumber = `HT-${yearPrefix}-S${session.semester}-${student.roll_no}-${shortRand}`;
-    const secret = process.env.CERTIFICATE_SECRET || 'kucet_ht_fallback_secret';
-    const verificationHash = crypto
-      .createHmac('sha256', secret)
-      .update(`${htNumber}:${student.roll_no}:${session.id}:${reg.id}`)
-      .digest('hex');
+      if (subjects.length === 0) {
+        const err = new Error('Hall ticket denied: no registered subjects found.');
+        err.status = 400;
+        throw err;
+      }
 
-    const [insRes] = await db.insert(hallTickets).values({
-      hall_ticket_number: htNumber,
-      exam_session_id: session.id,
-      registration_id: reg.id,
-      student_id: student.id,
-      roll_no: student.roll_no,
-      branch: reg.branch,
-      semester: reg.semester,
-      academic_year: session.academic_year,
-      exam_centre: String(examCentre || 'KUCET Campus, Warangal').trim(),
-      status: 'ISSUED',
-      verification_hash: verificationHash,
-      issued_by_staff_id: staffUser.id || staffUser.staffId || null,
-      metadata: {
-        student_name: student.name,
-        subjects: subjects.map((s) => ({
-          subject_code: s.subject_code,
-          subject_semester: s.subject_semester,
-          attempt_type: s.attempt_type,
-        })),
-      },
-    });
+      const yearPrefix = String(session.academic_year).slice(0, 4);
+      const shortRand = crypto.randomBytes(3).toString('hex').toUpperCase();
+      const htNumber = `HT-${yearPrefix}-S${session.semester}-${student.roll_no}-${shortRand}`;
+      const secret = process.env.CERTIFICATE_SECRET || 'kucet_ht_fallback_secret';
+      const verificationHash = crypto
+        .createHmac('sha256', secret)
+        .update(`${htNumber}:${student.roll_no}:${session.id}:${reg.id}`)
+        .digest('hex');
 
-    await db.insert(auditLogs).values({
-      user_id: staffUser.id || staffUser.staffId || null,
-      user_type: staffUser.role === 'admin' ? 'admin' : 'staff',
-      action: 'ISSUE_HALL_TICKET',
-      target_id: htNumber,
-      target_type: 'hall_ticket',
-      payload_after: { registration_id: reg.id, roll_no: student.roll_no, exam_session_id: session.id },
-    });
+      const [insRes] = await tx.insert(hallTickets).values({
+        hall_ticket_number: htNumber,
+        exam_session_id: session.id,
+        registration_id: reg.id,
+        student_id: student.id,
+        roll_no: student.roll_no,
+        branch: reg.branch,
+        semester: reg.semester,
+        academic_year: session.academic_year,
+        exam_centre: String(examCentre || 'KUCET Campus, Warangal').trim(),
+        status: 'ISSUED',
+        verification_hash: verificationHash,
+        issued_by_staff_id: staffUser.id || staffUser.staffId || null,
+        metadata: {
+          student_name: student.name,
+          subjects: subjects.map((s) => ({
+            subject_code: s.subject_code,
+            subject_semester: s.subject_semester,
+            attempt_type: s.attempt_type,
+          })),
+        },
+      });
 
-    return await db.query.hallTickets.findFirst({
-      where: eq(hallTickets.id, insRes?.insertId),
+      await tx.insert(auditLogs).values({
+        user_id: staffUser.id || staffUser.staffId || null,
+        user_type: staffUser.role === 'admin' ? 'admin' : 'staff',
+        action: 'ISSUE_HALL_TICKET',
+        target_id: htNumber,
+        target_type: 'hall_ticket',
+        payload_after: { registration_id: reg.id, roll_no: student.roll_no, exam_session_id: session.id },
+      });
+
+      return await tx.query.hallTickets.findFirst({
+        where: eq(hallTickets.id, insRes?.insertId),
+      });
     });
   }
 

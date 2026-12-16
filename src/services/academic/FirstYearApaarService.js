@@ -116,6 +116,7 @@ export class FirstYearApaarService {
       .select({
         id: studentAdmissionDrafts.id,
         admission_year: studentAdmissionDrafts.admission_year,
+        entrance_exam: studentAdmissionDrafts.entrance_exam,
         branch: studentAdmissionDrafts.branch,
         name: studentAdmissionDrafts.name,
         apaar_id: studentAdmissionDrafts.apaar_id,
@@ -183,6 +184,8 @@ export class FirstYearApaarService {
     // Process drafts for students not yet in studentsTable
     const currentYearStr = String(new Date().getFullYear());
     for (const draft of draftRows) {
+      // Lateral-entry (TG ECET) drafts enter directly into Year II, not First Year
+      if (String(draft.entrance_exam || '').toUpperCase().includes('ECET')) continue;
       if (draft.admission_year && !draft.admission_year.includes(currentYearStr)) continue;
 
       const normName = String(draft.name || '').trim().toLowerCase();

@@ -3,6 +3,7 @@ import {
   academicRegulations,
   curriculumCourseCredits,
   studentSemesterEnrollments,
+  studentSemesterResults,
   students as studentsTable,
   auditLogs,
 } from '@/db/schema';
@@ -55,6 +56,17 @@ export class EnrollmentAndCurriculumService {
 
     let regId;
     if (existing) {
+      const publishedRef = await db.query.studentSemesterResults?.findFirst?.({
+        where: eq(studentSemesterResults.regulation_id, existing.id),
+      });
+      if (publishedRef) {
+        const err = new Error(
+          `Regulation "${code}" already has published semester results. Create a new regulation revision code instead of mutating historical rules.`
+        );
+        err.status = 409;
+        err.code = 'REGULATION_LOCKED_BY_RESULTS';
+        throw err;
+      }
       await db.update(academicRegulations).set(payload).where(eq(academicRegulations.id, existing.id));
       regId = existing.id;
     } else {

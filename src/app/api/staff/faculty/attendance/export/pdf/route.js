@@ -12,8 +12,9 @@ import {
   staffAccounts,
   facultySubstitutions
 } from '@/db/schema';
-import { eq, and, asc, sql, or, like } from 'drizzle-orm';
+import { eq, and, asc, sql } from 'drizzle-orm';
 import { branchCodes } from '@/lib/rollNumber';
+import { buildBranchRollCondition, buildStudyYearCondition } from '@/lib/cohort-sql';
 import { formatDate, formatDateTime } from '@/lib/date';
 import { Clock } from '@/lib/clock';
 import { pdf } from '@react-pdf/renderer';
@@ -223,34 +224,17 @@ export async function GET(request) {
         .from(studentsTable)
         .where(and(
           eq(studentsTable.student_status, 'ACTIVE'),
-          or(
-            like(studentsTable.roll_no, `%567T${branchCode}%`),
-            like(studentsTable.roll_no, `%567${branchCode}%L`)
-          )
+          buildBranchRollCondition(studentsTable, branchCode),
+          buildStudyYearCondition(studentsTable, startYear, studyingYear)
         ))
         .orderBy(asc(studentsTable.roll_no));
 
         for (const st of eligibleCohort) {
-          const roll = st.roll_no || '';
-          const entryYearShort = parseInt(roll.slice(0, 2), 10);
-          if (isNaN(entryYearShort)) continue;
-          const entryYearFull = 2000 + entryYearShort;
-          const offset = st.academic_offset_years || 0;
-          let calculatedYear = 0;
-
-          if (roll.includes('T')) {
-            calculatedYear = (startYear - entryYearFull + 1) - offset;
-          } else if (roll.endsWith('L')) {
-            calculatedYear = (startYear - entryYearFull + 2) - offset;
-          }
-
-          if (calculatedYear === studyingYear) {
-            studentMap.set(st.id, {
-              student_id: st.id,
-              roll_no: st.roll_no,
-              name: st.name
-            });
-          }
+          studentMap.set(st.id, {
+            student_id: st.id,
+            roll_no: st.roll_no,
+            name: st.name
+          });
         }
       } catch (cohortErr) {
         logger.warn({ err: cohortErr }, 'Full Attendance Export: Error resolving cohort students, falling back to recorded students');

@@ -43,7 +43,8 @@ export function calculateStudentYearAndSemester(rollNo, currentAcademicYear, cur
   }
 
   let studentYear = difference + 1 - (offsetYears || 0);
-  if (studentYear < 1) studentYear = 1;
+  const minYear = admissionType && admissionType.toLowerCase() === 'lateral' ? 2 : 1;
+  if (studentYear < minYear) studentYear = minYear;
 
   const studentSemester = (studentYear - 1) * 2 + currentSemester;
 

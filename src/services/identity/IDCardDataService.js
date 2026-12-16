@@ -614,9 +614,8 @@ export class IDCardDataService {
               isNotNull(studentsTable.roll_no),
               ne(studentsTable.roll_no, ''),
               or(
-                like(studentsTable.roll_no, `%567T${code}%`),
-                like(studentsTable.roll_no, `%567${code}%L`),
-                like(studentsTable.roll_no, `%567T${code}%L`)
+                like(studentsTable.roll_no, `__567T${code}__`),
+                like(studentsTable.roll_no, `__567${code}__L`)
               )
             )
           );
@@ -1061,9 +1060,8 @@ export class IDCardDataService {
               isNotNull(studentsTable.roll_no),
               ne(studentsTable.roll_no, ''),
               or(
-                like(studentsTable.roll_no, `%567T${code}%`),
-                like(studentsTable.roll_no, `%567${code}%L`),
-                like(studentsTable.roll_no, `%567T${code}%L`)
+                like(studentsTable.roll_no, `__567T${code}__`),
+                like(studentsTable.roll_no, `__567${code}__L`)
               )
             )
           );

@@ -94,7 +94,35 @@ export function evaluateCourseAttempt({
   if (maxTotalScaled <= 0) {
     const err = new Error('Maximum course marks must be greater than zero.');
     err.status = 400;
+    err.code = 'INVALID_MAX_MARKS';
     throw err;
+  }
+
+  if (!isAbsent) {
+    if (cieScaled < 0 || seeScaled < 0 || pracScaled < 0 || projScaled < 0) {
+      const err = new Error('Course marks cannot be negative.');
+      err.status = 400;
+      err.code = 'INVALID_MARKS';
+      throw err;
+    }
+    if (pracScaled === 0 && projScaled === 0 && maxCieScaled > 0 && cieScaled > maxCieScaled) {
+      const err = new Error(`CIE marks (${cieMarks}) exceed maximum allowed CIE marks (${maxCie}).`);
+      err.status = 400;
+      err.code = 'INVALID_MARKS';
+      throw err;
+    }
+    if (pracScaled === 0 && projScaled === 0 && maxSeeScaled > 0 && seeScaled > maxSeeScaled) {
+      const err = new Error(`SEE marks (${seeMarks}) exceed maximum allowed SEE marks (${maxSee}).`);
+      err.status = 400;
+      err.code = 'INVALID_MARKS';
+      throw err;
+    }
+    if (totalScaled > maxTotalScaled) {
+      const err = new Error(`Total marks (${fromScaledInt(totalScaled)}) exceed course maximum marks (${fromScaledInt(maxTotalScaled)}).`);
+      err.status = 400;
+      err.code = 'INVALID_MARKS';
+      throw err;
+    }
   }
 
   const totalMarks = fromScaledInt(totalScaled);

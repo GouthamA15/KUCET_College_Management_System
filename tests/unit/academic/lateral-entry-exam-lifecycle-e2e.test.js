@@ -295,6 +295,7 @@ describe('Synthetic Lateral-Entry Lifecycle & Cohort Integration Suite', () => {
       decision: 'ELIGIBLE',
       source_semester: 3,
       target_semester: 4,
+      applied_to_enrollment_id: 102,
     });
 
     const res = await ResultsAndProgressionService.evaluateAndApplyPromotion({

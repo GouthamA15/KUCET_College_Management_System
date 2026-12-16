@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { hallTickets, examSessions, students } from '@/db/schema';
@@ -33,6 +34,18 @@ export async function GET(_req, { params }) {
 
   if (ht.status !== 'ISSUED') {
     return apiError('Hall ticket has been revoked and is no longer valid.', 403);
+  }
+
+  const secret = process.env.CERTIFICATE_SECRET || 'kucet_ht_fallback_secret';
+  const expectedHash = crypto
+    .createHmac('sha256', secret)
+    .update(`${ht.hall_ticket_number}:${ht.roll_no}:${ht.exam_session_id}:${ht.registration_id}`)
+    .digest('hex');
+
+  const storedBuf = Buffer.from(String(ht.verification_hash || ''), 'utf8');
+  const expectedBuf = Buffer.from(expectedHash, 'utf8');
+  if (storedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(storedBuf, expectedBuf)) {
+    return apiError('Hall ticket verification signature is invalid.', 403);
   }
 
   const [session, student] = await Promise.all([

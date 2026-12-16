@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { wrapHandler } from '@/lib/api-utils';
+import { validateRollNo } from '@/lib/rollNumber';
 import ExaminationService from '@/services/academic/ExaminationService';
 import ResultsAndProgressionService from '@/services/academic/ResultsAndProgressionService';
 
@@ -22,6 +23,13 @@ export const GET = wrapHandler({
       ResultsAndProgressionService.getStudentAcademicSummary(user.student_id, { publishedOnly: true }),
     ]);
 
+    const isLateral =
+      academicSummary?.student?.entryType === 'LATERAL' ||
+      validateRollNo(user.roll_no).admissionType === 'Lateral';
+    const filteredSessions = isLateral
+      ? sessions.filter((s) => Number(s.semester) >= 3)
+      : sessions;
+
     let eligibility = null;
     if (examSessionId) {
       eligibility = await ExaminationService.getEligibleSubjectsForStudent({
@@ -31,7 +39,7 @@ export const GET = wrapHandler({
     }
 
     return {
-      sessions,
+      sessions: filteredSessions,
       registrations,
       hallTickets,
       academicSummary,

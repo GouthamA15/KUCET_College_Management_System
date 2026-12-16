@@ -147,7 +147,7 @@ export class ResultsAndProgressionService {
           await tx.insert(studentCourseAttempts).values(attemptPayload);
         }
 
-        // Preserve historical FAIL/ABSENT rows, but mark prior backlogs for this subject as cleared
+        // Preserve historical FAIL/ABSENT rows, updating clearance status consistently
         if (evaluated.resultStatus === 'PASS') {
           await tx
             .update(studentCourseAttempts)
@@ -159,6 +159,26 @@ export class ResultsAndProgressionService {
                 inArray(studentCourseAttempts.result_status, ['FAIL', 'ABSENT'])
               )
             );
+        } else if (['FAIL', 'ABSENT'].includes(evaluated.resultStatus)) {
+          const otherPass = await tx.query.studentCourseAttempts.findFirst({
+            where: and(
+              eq(studentCourseAttempts.student_id, studentId),
+              eq(studentCourseAttempts.subject_code, code),
+              eq(studentCourseAttempts.result_status, 'PASS')
+            ),
+          });
+          if (!otherPass) {
+            await tx
+              .update(studentCourseAttempts)
+              .set({ is_backlog_cleared: false })
+              .where(
+                and(
+                  eq(studentCourseAttempts.student_id, studentId),
+                  eq(studentCourseAttempts.subject_code, code),
+                  inArray(studentCourseAttempts.result_status, ['FAIL', 'ABSENT'])
+                )
+              );
+          }
         }
 
         savedAttempts.push({ studentId, subjectCode: code, ...evaluated });
@@ -221,6 +241,8 @@ export class ResultsAndProgressionService {
               eq(studentCourseAttempts.exam_session_id, session.id)
             )
           );
+
+        if (sessionAttempts.length === 0) continue;
 
         if (publish && sessionAttempts.length > 0) {
           await tx
@@ -285,7 +307,7 @@ export class ResultsAndProgressionService {
         });
       }
 
-      if (publish) {
+      if (publish && (!studentIds || studentIds.length === 0) && computedResults.length > 0) {
         await tx
           .update(examSessions)
           .set({ status: 'RESULTS_PUBLISHED' })
@@ -345,6 +367,13 @@ export class ResultsAndProgressionService {
     const srcYear = Math.ceil(srcSem / 2);
     const tgtYear = Math.ceil(tgtSem / 2);
 
+    if (!Number.isInteger(srcSem) || !Number.isInteger(tgtSem) || srcSem < 1 || srcSem >= 8 || tgtSem < 2 || tgtSem > 8 || tgtSem <= srcSem) {
+      const err = new Error('Invalid promotion transition: Semester 8 is the final semester and targetSemester must be > sourceSemester (max 8).');
+      err.status = 400;
+      err.code = 'INVALID_PROMOTION_TRANSITION';
+      throw err;
+    }
+
     if (entryType === 'LATERAL' && (srcSem < 3 || tgtSem < 3)) {
       const err = new Error('Lateral-entry students cannot participate in Semester 1–2 promotion transitions.');
       err.status = 400;
@@ -352,7 +381,7 @@ export class ResultsAndProgressionService {
       throw err;
     }
 
-    // Idempotency check: return existing decision if already recorded
+    // Idempotency check: if already applied to target enrollment (or dry-run with no new apply/override request), return cached decision
     const existingDecision = await db.query.promotionDecisions.findFirst({
       where: and(
         eq(promotionDecisions.student_id, student.id),
@@ -363,10 +392,13 @@ export class ResultsAndProgressionService {
     });
 
     if (existingDecision) {
-      return {
-        decisionRecord: existingDecision,
-        idempotentHit: true,
-      };
+      const alreadyApplied = existingDecision.applied_to_enrollment_id !== null && existingDecision.applied_to_enrollment_id !== undefined;
+      if (alreadyApplied || (!applyPromotion && !overrideDecision)) {
+        return {
+          decisionRecord: existingDecision,
+          idempotentHit: true,
+        };
+      }
     }
 
     const allAttempts = await db
@@ -458,7 +490,7 @@ export class ResultsAndProgressionService {
           );
       }
 
-      const [pdRes] = await tx.insert(promotionDecisions).values({
+      const decisionPayload = {
         student_id: student.id,
         source_academic_year: String(sourceAcademicYear),
         source_semester: srcSem,
@@ -471,11 +503,22 @@ export class ResultsAndProgressionService {
         credits_earned: cgpaSummary.totalEarnedCredits.toFixed(2),
         attendance_percent: attendance.percent !== null ? attendance.percent.toFixed(2) : null,
         pending_backlogs: cgpaSummary.pendingBacklogs,
-        rule_summary: evalResult.ruleSummary,
+        rule_summary: { ...(evalResult.ruleSummary || {}), manualOverride: Boolean(overrideDecision) },
         reason: finalReason,
         decided_by_staff_id: staffUser.id || staffUser.staffId || null,
         applied_to_enrollment_id: targetEnrollmentId,
-      });
+      };
+
+      let pdId = existingDecision?.id;
+      if (existingDecision) {
+        await tx
+          .update(promotionDecisions)
+          .set(decisionPayload)
+          .where(eq(promotionDecisions.id, existingDecision.id));
+      } else {
+        const [pdRes] = await tx.insert(promotionDecisions).values(decisionPayload);
+        pdId = pdRes?.insertId;
+      }
 
       await tx.insert(auditLogs).values({
         user_id: staffUser.id || staffUser.staffId || null,
@@ -486,12 +529,13 @@ export class ResultsAndProgressionService {
         payload_after: {
           decision: finalDecision,
           applied: Boolean(applyPromotion),
+          manualOverride: Boolean(overrideDecision),
           target_enrollment_id: targetEnrollmentId,
         },
       });
 
       return await tx.query.promotionDecisions.findFirst({
-        where: eq(promotionDecisions.id, pdRes?.insertId),
+        where: eq(promotionDecisions.id, pdId),
       });
     });
 

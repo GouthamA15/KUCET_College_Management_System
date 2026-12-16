@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { Info, X, ShieldCheck, CheckCircle2, AlertCircle, CreditCard, Lock, ArrowRight } from 'lucide-react';
 import { useStudent } from '@/context/StudentContext';
-import { getBranchFromRoll } from '@/lib/rollNumber';
+import { getBranchFromRoll, getAdmissionTypeFromRoll } from '@/lib/rollNumber';
 import FinancialSummaryTable from '@/components/student/FinancialSummaryTable';
 import FeeTransactionHistory from '@/components/student/FeeTransactionHistory';
 import useFinancialRows from '@/components/student/useFinancialRows';
@@ -100,12 +100,19 @@ export default function StudentFinancesClient() {
 
   const isScholar = student?.fee_reimbursement === 'YES' || student?.fee_reimbursement === 'GOV';
 
-  // Current Year of Study based on Academic Calendar
+  // Current Year of Study based on Academic Calendar (curricular 1..4)
   const yearOfStudy = student?.academic_session?.yearOfStudy;
   const activeYearOfStudy = yearOfStudy || 1;
+  const isLateralStudent = String(getAdmissionTypeFromRoll(student?.roll_no) || '').toLowerCase() === 'lateral';
+  const sessionAcadYear = student?.academic_session?.academicYear;
+  const matchedIdx = sessionAcadYear ? rows.findIndex((r) => r.labelYear === sessionAcadYear) : -1;
+  const institutionalYearIndex =
+    matchedIdx >= 0
+      ? matchedIdx + 1
+      : Math.min(rows.length || 1, isLateralStudent ? Math.max(1, activeYearOfStudy - 1) : activeYearOfStudy);
 
-  // Specific current year row data
-  const currentYearRow = rows[activeYearOfStudy - 1] || {};
+  // Specific current year row data (rows[] is indexed by institutional years at KUCET)
+  const currentYearRow = rows[institutionalYearIndex - 1] || {};
 
   // Metrics specifically for the current active academic year
   const currentExpectedTotal = yearlyTotalFee;
@@ -379,7 +386,7 @@ export default function StudentFinancesClient() {
             totalExpectedFee={yearlyTotalFee} 
             isScholar={isScholar} 
             scholarshipList={scholarshipList}
-            currentYearOfStudy={activeYearOfStudy}
+            currentYearOfStudy={institutionalYearIndex}
           />
         ) : (
           <FeeTransactionHistory 
