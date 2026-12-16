@@ -38,18 +38,18 @@ describe('Certificate Requests Workflow, Institutional Rules & RBAC Regression S
       // Regular CSE
       expect(matchesRoll('23567T0901')).toBe(true);
       // Lateral CSE with T
-      expect(matchesRoll('24567T0901L')).toBe(true);
+      expect(matchesRoll('245670901L')).toBe(true);
       // Lateral CSE without T
       expect(matchesRoll('245670901L')).toBe(true);
       // Regular ECE (should NOT match CSE)
       expect(matchesRoll('23567T1501')).toBe(false);
       // Lateral ECE (should NOT match CSE)
-      expect(matchesRoll('24567T1501L')).toBe(false);
+      expect(matchesRoll('245671501L')).toBe(false);
     });
 
     it('strictly resolves entrance exam: TG ECET for Lateral and TG EAPCET for Regular even when roll includes T', () => {
       // Lateral rolls with and without T
-      expect(getEntranceExamQualified('23567T0901L')).toBe('TG ECET');
+      expect(getEntranceExamQualified('235670901L')).toBe('TG ECET');
       expect(getEntranceExamQualified('235670901L')).toBe('TG ECET');
       // Regular roll
       expect(getEntranceExamQualified('24567T0901')).toBe('TG EAPCET');
@@ -60,7 +60,7 @@ describe('Certificate Requests Workflow, Institutional Rules & RBAC Regression S
   describe('2. Lateral vs. Regular Academic Classification & Progression', () => {
     it('classifies Lateral student in Semester III as First Institutional Year with Ordinary Bonafide', () => {
       const result = resolveAcademicClassification({
-        rollNo: '24567T0901L',
+        rollNo: '245670901L',
         academicYear: '2026-27',
         studySemester: 3
       });
@@ -92,7 +92,7 @@ describe('Certificate Requests Workflow, Institutional Rules & RBAC Regression S
 
     it('classifies Lateral student in Semester V as Second Institutional Year with Percentage Bonafide', () => {
       const result = resolveAcademicClassification({
-        rollNo: '23567T0901L',
+        rollNo: '235670901L',
         academicYear: '2026-27',
         studySemester: 5
       });

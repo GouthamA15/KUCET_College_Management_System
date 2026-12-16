@@ -24,7 +24,7 @@ describe('LabBatchAllocationService Unit Tests', () => {
         isLateral: true
       });
       expect(LabBatchAllocationService.extractSerial('24567T0935L')).toEqual({
-        serial: 35,
+        serial: null,
         isLateral: true
       });
     });

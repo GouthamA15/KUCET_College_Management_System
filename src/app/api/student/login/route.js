@@ -88,7 +88,8 @@ export const POST = wrapHandler({
       const { AdmissionFinalizationService, FINALIZATION_STATUS } = await import('@/services/AdmissionFinalizationService');
       const branchStatusResult = await AdmissionFinalizationService.getBranchFinalizationStatus({
         branch: branchCode,
-        admissionYear: activeIntakeYear
+        admissionYear: activeIntakeYear,
+        entranceExam: rollValidation.admissionType === 'Lateral' ? 'TG ECET' : 'TG EAPCET',
       });
 
       const branchName = branchStatusResult.branchName || branchCode;

@@ -156,6 +156,7 @@ export async function finalizeAdmissionDraft({
     await AdmissionFinalizationService.handleDraftFinalized({
       branch: result.branch,
       admissionYear: result.admission_year,
+      entranceExam: result.entrance_exam,
       updatedBy: user.email || 'admission_staff',
     });
   } catch (_finErr) {

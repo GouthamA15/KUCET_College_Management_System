@@ -6,8 +6,9 @@ import {
   students as studentsTable,
   syllabusSubjects
 } from '@/db/schema';
-import { eq, and, sql, desc, asc, or, like } from 'drizzle-orm';
+import { eq, and, asc, desc, sql } from 'drizzle-orm';
 import { branchCodes } from '@/lib/rollNumber';
+import { buildBranchRollCondition, buildStudyYearCondition } from '@/lib/cohort-sql';
 
 /**
  * Service for Lab-Wise Student Batch Allocation & Scheduling Engine.
@@ -28,9 +29,9 @@ export class LabBatchAllocationService {
 
     const isLateral = clean.endsWith('L');
 
-    // Lateral: YY567BBSSL or YY567TBBSSL (e.g. 245670966L, 24567T0966L)
+    // Lateral: strictly YY567BBSSL (10 chars, no 'T')
     if (isLateral) {
-      const latMatch = clean.match(/^(\d{2})567T?(\d{2})([A-Z0-9]{2})L$/);
+      const latMatch = clean.match(/^(\d{2})567(\d{2})([A-Z0-9]{2})L$/);
       if (latMatch) {
         const serialStr = latMatch[3];
         const parsedNum = parseInt(serialStr, 10);
@@ -39,18 +40,10 @@ export class LabBatchAllocationService {
       return { serial: null, isLateral: true };
     }
 
-    // Regular: YY567TBBSS (e.g. 23567T0915, 24567T3001, 22567T1566)
+    // Regular: YY567TBBSS (10 chars)
     const regMatch = clean.match(/^(\d{2})567T(\d{2})([A-Z0-9]{2})$/);
     if (regMatch) {
       const serialStr = regMatch[3];
-      const parsedNum = parseInt(serialStr, 10);
-      return { serial: isNaN(parsedNum) ? serialStr : parsedNum, isLateral: false };
-    }
-
-    // Regular variant without T (YY567BBSS):
-    const regNoTMatch = clean.match(/^(\d{2})567(\d{2})([A-Z0-9]{2})$/);
-    if (regNoTMatch) {
-      const serialStr = regNoTMatch[3];
       const parsedNum = parseInt(serialStr, 10);
       return { serial: isNaN(parsedNum) ? serialStr : parsedNum, isLateral: false };
     }
@@ -84,17 +77,8 @@ export class LabBatchAllocationService {
     .from(studentsTable)
     .where(and(
       eq(studentsTable.student_status, 'ACTIVE'),
-      or(
-        like(studentsTable.roll_no, `%567T${branchCode}%`),
-        like(studentsTable.roll_no, `%567${branchCode}%L`)
-      ),
-      sql`CASE
-          WHEN ${studentsTable.roll_no} LIKE '%T%' THEN
-            (${startYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 1) - ${studentsTable.academic_offset_years}
-          WHEN ${studentsTable.roll_no} LIKE '%L' THEN
-            (${startYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 2) - ${studentsTable.academic_offset_years}
-          ELSE 0
-        END = ${studyingYear}`
+      buildBranchRollCondition(studentsTable, branchCode),
+      buildStudyYearCondition(studentsTable, startYear, studyingYear)
     ))
     .orderBy(asc(studentsTable.roll_no));
 

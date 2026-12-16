@@ -384,6 +384,31 @@ const BASELINE_RULES = [
     },
     getReason: () => 'attendance_session_logs proxy review columns and index already exist',
   },
+  {
+    id: 41,
+    description: '0041_lateral_entry_examinations_and_progression',
+    getEntries: (entries) => entries.filter((e) => e.idx === 41),
+    isSatisfied: async (conn) => {
+      const [tbls] = await conn.query(
+        `SELECT COUNT(*) as count FROM information_schema.tables
+         WHERE table_schema = DATABASE()
+           AND table_name IN (
+             'academic_regulations',
+             'curriculum_course_credits',
+             'student_semester_enrollments',
+             'exam_sessions',
+             'exam_registrations',
+             'exam_registration_subjects',
+             'hall_tickets',
+             'student_course_attempts',
+             'student_semester_results',
+             'promotion_decisions'
+           )`
+      );
+      return Number(tbls?.[0]?.count || 0) >= 10;
+    },
+    getReason: () => 'all 0041 examination, curriculum, and progression tables already exist',
+  },
 ];
 
 module.exports = {

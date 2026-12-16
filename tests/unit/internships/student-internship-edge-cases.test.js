@@ -42,10 +42,13 @@ describe('Student Internship Edge Cases & Roll Number Derivation', () => {
     expect(regCse.branch).toBe('CSE');
     expect(regCse.entryYear).toBe('2022');
 
-    const latMech = validateRollNo('21567T0305L');
+    const latMech = validateRollNo('215670305L');
     expect(latMech.isValid).toBe(true);
     expect(latMech.branch).toBe('MECH');
     expect(latMech.entryYear).toBe('2021');
+    expect(latMech.admissionType).toBe('Lateral');
+
+    expect(validateRollNo('21567T0305L').isValid).toBe(false);
   });
 
   it('has applyToOpportunity alias function available on StudentInternshipService', () => {

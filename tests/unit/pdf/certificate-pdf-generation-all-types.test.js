@@ -155,7 +155,7 @@ describe('Certificate Formats, PDF Quality & Regular vs Lateral Student Compatib
   describe('2. Lateral Entry Students (3-Year Track, Enters Curricular Year 2)', () => {
     it('classifies Lateral CSE newly admitted student as Curricular Year 2 / Sem 3 with ORDINARY format', () => {
       const classification = resolveAcademicClassification({
-        rollNo: '26567T0901L',
+        rollNo: '265670901L',
         academicYear: '2026-27',
         studySemester: 3,
       });
@@ -173,7 +173,7 @@ describe('Certificate Formats, PDF Quality & Regular vs Lateral Student Compatib
       const data = {
         ...common,
         studentName: 'Priya Patel',
-        admissionNo: '26567T0901L',
+        admissionNo: '265670901L',
         course: 'CSE',
         year: 'II (SECOND)',
         semester: 'III (THIRD)',
@@ -187,7 +187,7 @@ describe('Certificate Formats, PDF Quality & Regular vs Lateral Student Compatib
       const text = getPdfText(buffer);
       expect(text).toContain('BONAFIDE CERTIFICATE');
       expect(text).toContain('Priya Patel');
-      expect(text).toContain('26567T0901L');
+      expect(text).toContain('265670901L');
       expect(text).toContain('II (SECOND) Year Semester III (THIRD)');
       expect(text).toContain('branch CSE');
       expect(text).toContain('State Fee Reimbursement');
@@ -198,7 +198,7 @@ describe('Certificate Formats, PDF Quality & Regular vs Lateral Student Compatib
       const data = {
         ...common,
         studentName: 'Sanjay Rathod',
-        admissionNo: '26567T1504L',
+        admissionNo: '265671504L',
         course: 'ECE',
         year: 'II (SECOND)',
         semester: 'III (THIRD)',
@@ -208,14 +208,14 @@ describe('Certificate Formats, PDF Quality & Regular vs Lateral Student Compatib
       const buffer = await renderToBuffer(React.createElement(OrdinaryBonafidePDF, data));
       const text = getPdfText(buffer);
       expect(text).toContain('Sanjay Rathod');
-      expect(text).toContain('26567T1504L');
+      expect(text).toContain('265671504L');
       expect(text).toContain('branch ECE');
       expect(text).toContain('II (SECOND) Year Semester III (THIRD)');
     });
 
     it('classifies Lateral ECE in 2nd year at KUCET (Curricular Year 3) as PERCENTAGE format', () => {
       const classification = resolveAcademicClassification({
-        rollNo: '25567T1502L',
+        rollNo: '255671502L',
         academicYear: '2026-27',
         studySemester: 5,
       });
@@ -233,7 +233,7 @@ describe('Certificate Formats, PDF Quality & Regular vs Lateral Student Compatib
       const data = {
         ...common,
         studentName: 'Sneha Reddy',
-        admissionNo: '25567T1502L',
+        admissionNo: '255671502L',
         course: 'ECE',
         year: 'III (THIRD)',
         semester: 'V (FIFTH)',
@@ -247,7 +247,7 @@ describe('Certificate Formats, PDF Quality & Regular vs Lateral Student Compatib
 
       const text = getPdfText(buffer);
       expect(text).toContain('Sneha Reddy');
-      expect(text).toContain('25567T1502L');
+      expect(text).toContain('255671502L');
       expect(text).toContain('III (THIRD) Year Semester V (FIFTH)');
       expect(text).toContain('branch ECE');
       expect(text).toContain('percentage of attendance is 79.2%');

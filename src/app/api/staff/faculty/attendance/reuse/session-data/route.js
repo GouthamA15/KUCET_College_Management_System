@@ -11,6 +11,7 @@ import {
 import { eq, and, asc, sql } from 'drizzle-orm';
 import { apiResponse, apiError, getAuthUser } from '@/lib/api-utils';
 import { branchCodes } from '@/lib/rollNumber';
+import { buildBranchRollCondition, buildStudyYearCondition } from '@/lib/cohort-sql';
 
 export async function GET(request) {
   try {
@@ -153,6 +154,7 @@ export async function GET(request) {
     // 5. Fetch destination active student roster
     const branchCode = Object.keys(branchCodes).find(k => branchCodes[k] === destAssignment.branch);
     const studyingYear = Math.ceil(destAssignment.course_semester / 2);
+    const startYear = parseInt(String(destAssignment.academic_year || '').split('-')[0], 10) || new Date().getFullYear();
 
     let destStudents = [];
     if (branchCode) {
@@ -163,16 +165,10 @@ export async function GET(request) {
       })
       .from(studentsTable)
       .where(and(
-        sql`SUBSTRING(${studentsTable.roll_no}, 6, 2) = ${branchCode}`,
+        buildBranchRollCondition(studentsTable, branchCode),
         sql`(${studentsTable.student_status} IS NULL OR ${studentsTable.student_status} != 'INACTIVE_ATTENDANCE')`,
         sql`(${studentsTable.academic_status} IS NULL OR ${studentsTable.academic_status} NOT IN ('DETAINED', 'DROPPED', 'GRADUATED'))`,
-        sql`(
-          CASE
-            WHEN SUBSTRING(${studentsTable.roll_no}, 9, 1) = 'L'
-            THEN (YEAR(CURDATE()) - (2000 + CAST(SUBSTRING(${studentsTable.roll_no}, 1, 2) AS UNSIGNED)) + 2) - COALESCE(${studentsTable.academic_offset_years}, 0)
-            ELSE (YEAR(CURDATE()) - (2000 + CAST(SUBSTRING(${studentsTable.roll_no}, 1, 2) AS UNSIGNED)) + 1) - COALESCE(${studentsTable.academic_offset_years}, 0)
-          END
-        ) = ${studyingYear}`
+        buildStudyYearCondition(studentsTable, startYear, studyingYear)
       ))
       .orderBy(asc(studentsTable.roll_no));
 

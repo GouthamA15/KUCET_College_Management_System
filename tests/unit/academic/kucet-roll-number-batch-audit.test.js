@@ -22,15 +22,15 @@ describe('Section 4 Audit: KUCET Roll-Number Extraction & Batch Allocation Engin
       }
     });
 
-    it('extracts serials for lateral entry formats with and without T', () => {
+    it('extracts serials strictly for 10-character lateral format YY567BBSSL and rejects 11-char T...L', () => {
       // Lateral standard: YY567BBSSL
       const latWithoutT = LabBatchAllocationService.extractSerial('245670966L');
       expect(latWithoutT.serial).toBe(66);
       expect(latWithoutT.isLateral).toBe(true);
 
-      // Lateral with T variant: YY567TBBSSL
+      // 11-char variant with 'T' must NOT be accepted as a valid lateral roll number
       const latWithT = LabBatchAllocationService.extractSerial('24567T0966L');
-      expect(latWithT.serial).toBe(66);
+      expect(latWithT.serial).toBeNull();
       expect(latWithT.isLateral).toBe(true);
     });
 

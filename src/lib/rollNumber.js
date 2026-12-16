@@ -23,9 +23,9 @@ function validateRollNo(rollNo) {
   }
   
   const cleanRollNo = rollNo.trim().toUpperCase();
-  // Support alphanumeric serial numbers (e.g., A1, B2) common in large batches
+  // Regular: YY567TBBSS (10 chars); Lateral: YY567BBSSL (10 chars, strictly no 'T')
   const regularPattern = /^(\d{2})567T(\d{2})([A-Z0-9]{2})$/;
-  const lateralPattern = /^(\d{2})567T?(\d{2})([A-Z0-9]{2})L$/;
+  const lateralPattern = /^(\d{2})567(\d{2})([A-Z0-9]{2})L$/;
 
   const regularMatch = cleanRollNo.match(regularPattern);
   const lateralMatch = cleanRollNo.match(lateralPattern);
@@ -103,12 +103,14 @@ function getAcademicYearForStudyYear(rollNo, yearOfStudy) {
 
 // Calculating Batch years
 function getBatchFromRoll(rollNo) {
-  const isLateral = rollNo.toUpperCase().endsWith('L');
-  const admissionYearShort = parseInt(rollNo.substring(0, 2));
-  const admissionYear = 2000 + admissionYearShort;
-  
+  const { isValid, entryYear, admissionType } = validateRollNo(rollNo);
+  if (!isValid || !entryYear) {
+    return null;
+  }
+
+  const admissionYear = parseInt(entryYear, 10);
   // Batch start is 1 year earlier for laterals to match their classmates
-  const batchStart = isLateral ? admissionYear - 1 : admissionYear;
+  const batchStart = admissionType === 'Lateral' ? admissionYear - 1 : admissionYear;
   return `${batchStart}-${batchStart + 4}`;
 }
 
@@ -118,12 +120,6 @@ function getEntranceExamQualified(rollNo) {
     if (isValid) {
       return admissionType === 'Lateral' ? 'TG ECET' : 'TG EAPCET';
     }
-    if (rollNo.toUpperCase().endsWith('L')) {
-      return 'TG ECET';
-    }
-    if (rollNo.toUpperCase().includes('T')) {
-      return 'TG EAPCET';
-    }
   }
   return null;
 }
@@ -131,7 +127,7 @@ function getEntranceExamQualified(rollNo) {
 
 function canonicalizeRollNo(rollNo) {
   if (typeof rollNo !== 'string') return '';
-  return rollNo.trim().toUpperCase().replace(/^(\d{2}567)T?/i, '$1T');
+  return rollNo.trim().toUpperCase();
 }
 
 /**
@@ -166,7 +162,7 @@ function extractRollNumberFromQR(decodedText) {
   // 1. Direct Regex Search: Look for the specific KUCET roll number pattern anywhere in the text
   // Note: Removed word boundaries (\b) and restricted serial to exactly 2 chars to extract safely from squashed text (e.g. 255671862LNAME)
   if (!extractedRoll) {
-    const rollPatternMatch = decodedText.match(/(\d{2}567T?(?:09|30|15|12|00|18|03)[A-Za-z0-9]{2}L?)/i);
+    const rollPatternMatch = decodedText.match(/(\d{2}567(?:T(?:09|30|15|12|00|18|03)[A-Za-z0-9]{2}(?!L)|(?:09|30|15|12|00|18|03)[A-Za-z0-9]{2}L?))/i);
     
     if (rollPatternMatch) {
       extractedRoll = rollPatternMatch[1].trim();

@@ -10,6 +10,7 @@ import { db } from '@/db';
 import { eq, and, asc, sql, or, like } from 'drizzle-orm';
 import { apiResponse, apiError, getAuthUser } from '@/lib/api-utils';
 import { branchCodes } from '@/lib/rollNumber';
+import { buildBranchRollCondition, buildStudyYearCondition } from '@/lib/cohort-sql';
 import logger from '@/lib/logger';
 import { getAssetUrl } from '@/lib/assets';
 
@@ -115,17 +116,8 @@ export async function GET(request) {
     ))
     .where(and(
       eq(studentsTable.student_status, 'ACTIVE'),
-      or(
-        like(studentsTable.roll_no, `%567T${branchCode}%`),
-        like(studentsTable.roll_no, `%567${branchCode}%L`)
-      ), // Exact branch pattern matching
-      sql`CASE 
-          WHEN ${studentsTable.roll_no} LIKE '%T%' THEN 
-            (${startYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 1) - ${studentsTable.academic_offset_years}
-          WHEN ${studentsTable.roll_no} LIKE '%L' THEN 
-            (${startYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 2) - ${studentsTable.academic_offset_years}
-          ELSE 0
-        END = ${studyingYear}`,
+      buildBranchRollCondition(studentsTable, branchCode),
+      buildStudyYearCondition(studentsTable, startYear, studyingYear),
       batch && (batch === 1 || batch === 2)
         ? sql`EXISTS (
             SELECT 1 FROM lab_batch_students lbs
