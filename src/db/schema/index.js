@@ -8,4 +8,5 @@ export * from './operations.js';
 export * from './archive.js';
 export * from './internships.js';
 export * from './streaks.js';
+export * from './examinations.js';
 

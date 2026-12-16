@@ -8,6 +8,7 @@ export const NAV_MENU_CONFIG = {
     { label: 'HOME', route: '/student' },
     { label: 'PROFILE', route: '/student/profile' },
     { label: 'ACADEMICS', route: '/student/academics' },
+    { label: 'EXAMINATIONS', route: '/student/examinations' },
     { label: 'FEES', route: '/student/finances' },
     { label: 'TIME TABLE', route: '/student/timetable' },
     { label: 'MY EVENT', route: '/events' },
@@ -109,6 +110,7 @@ export const NAV_MENU_CONFIG = {
   superAdmin: [
     { label: 'DASHBOARD', route: '/admin/dashboard' },
     { label: 'ACADEMIC CALENDAR', route: '/admin/academic-calendar' },
+    { label: 'EXAMINATIONS', route: '/admin/examinations' },
     { label: 'PAYMENTS', route: '/admin/payments' },
     { label: 'MANAGE STAFF', route: '/admin/manage-staff' },
     { label: 'STAFF REQUESTS', route: '/admin/staff-requests' },

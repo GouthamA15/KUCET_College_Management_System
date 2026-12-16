@@ -288,6 +288,13 @@
             "when": 1791800000000,
             "tag": "0040_proxy_attendance_review",
             "breakpoints": true
+        },
+        {
+            "idx": 41,
+            "version": "5",
+            "when": 1791900000000,
+            "tag": "0041_lateral_entry_examinations_and_progression",
+            "breakpoints": true
         }
     ]
 }
