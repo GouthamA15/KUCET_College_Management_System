@@ -1,15 +1,11 @@
 import logger from '@/lib/logger';
 import { db } from '@/db';
 import { students, otpCodes } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, and, ne } from 'drizzle-orm';
 import { apiError, apiResponse, getAuthUser } from '@/lib/api-utils';
 import { checkRateLimit } from '@/lib/rate-limit';
 import crypto from 'crypto';
-
-// Must match the hashing used in send-update-email-otp/route.js
-function hashOtp(otp) {
-  return crypto.createHash('sha256').update(String(otp)).digest('hex');
-}
+import { normalizeStudentEmail, hashStudentEmailOtp } from '@/lib/student-lifecycle';
 
 export async function POST(req) {
   try {
@@ -24,10 +20,24 @@ export async function POST(req) {
     }
     
     try {
-      const { otp, email } = await req.json();
+      const body = await req.json();
+      const otp = body?.otp ? String(body.otp).trim() : '';
+      const email = normalizeStudentEmail(body?.email);
       const rollno = user.roll_no;
-      if (!rollno || !otp || !email) {
+      if (!rollno || !otp || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return apiError('Missing roll number, OTP, or email', 400);
+      }
+
+      const existingEmailRows = await db.select?.({ roll_no: students.roll_no })
+        ?.from(students)
+        ?.where(and(
+          eq(students.email, email),
+          ne(students.roll_no, rollno)
+        ))
+        ?.limit(1);
+
+      if (Array.isArray(existingEmailRows) && existingEmailRows.length > 0) {
+        return apiError('Please check your details and try again.', 409);
       }
 
       const otpData = await db.query.otpCodes.findFirst({
@@ -46,13 +56,24 @@ export async function POST(req) {
         return apiError('OTP has expired. Please request a new one.', 400);
       }
 
-      // ─── FIX #4/#6: Compare SHA-256(submitted) vs stored hash using timingSafeEqual ───
-      const submittedHash = Buffer.from(hashOtp(otp), 'hex');
+      // Compare SHA-256(otp:normalizedEmail) vs stored hash using timingSafeEqual
+      const submittedHashHex = hashStudentEmailOtp(otp, email);
+      const submittedHash = Buffer.from(submittedHashHex, 'hex');
       const storedHash   = Buffer.from(otpData.otp_code, 'hex');
       const otpValid = submittedHash.length === storedHash.length &&
                        crypto.timingSafeEqual(submittedHash, storedHash);
 
       if (!otpValid) {
+        return apiError('Invalid or expired OTP.', 400);
+      }
+
+      // Atomically consume the OTP before updating student email to prevent concurrent reuse
+      const deleteResult = await db.delete(otpCodes).where(and(
+        eq(otpCodes.id, otpData.id),
+        eq(otpCodes.otp_code, otpData.otp_code)
+      ));
+      const deletedRows = Array.isArray(deleteResult) ? deleteResult[0]?.affectedRows : deleteResult?.affectedRows;
+      if (deletedRows === 0) {
         return apiError('Invalid or expired OTP.', 400);
       }
       
@@ -63,8 +84,6 @@ export async function POST(req) {
           email_verified_at: now 
         })
         .where(eq(students.roll_no, rollno));
-
-      await db.delete(otpCodes).where(eq(otpCodes.id, otpData.id));
 
       const updatedStudent = await db.query.students.findFirst({
         where: eq(students.roll_no, rollno)

@@ -407,15 +407,21 @@ export class PasswordResetService {
       '[PASSWORD_RESET_EMAIL_QUEUED]'
     );
 
+    const resolvedSubject = account.customSubject || subject;
+    const resolvedTitle = account.customTitle || title;
+    const resolvedBodyHtml = account.customBodyHtml || bodyHtml;
+    const resolvedBodyText = (account.customBodyTextBuilder || bodyTextBuilder)(resetLink);
+    const resolvedActionLabel = account.customActionLabel || 'Reset Password';
+
     const emailResult = await sendInstitutionalEmail({
       to: account.email,
-      subject,
-      title,
-      bodyHtml,
-      bodyText: bodyTextBuilder(resetLink),
+      subject: resolvedSubject,
+      title: resolvedTitle,
+      bodyHtml: resolvedBodyHtml,
+      bodyText: resolvedBodyText,
       action: {
         url: resetLink,
-        label: 'Reset Password',
+        label: resolvedActionLabel,
         expiresIn: '60 minutes'
       },
       category: EMAIL_CATEGORIES.PASSWORD_RECOVERY,

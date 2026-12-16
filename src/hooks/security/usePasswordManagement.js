@@ -36,6 +36,11 @@ export function usePasswordManagement({ role, roll_no, isPasswordSet, onSuccess 
       toast.error('Passwords do not match');
       return;
     }
+
+    if (!isStaffRole && !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/.test(newPassword)) {
+      toast.error('Password must be at least 8 characters with uppercase, lowercase, number, and special character.');
+      return;
+    }
     
     setPwSaving(true);
     try {

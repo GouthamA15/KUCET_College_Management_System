@@ -301,6 +301,32 @@ export default async function proxy(request) {
     } else {
        if (!staffPayload) return unauthorizedWithHeaders();
     }
+  } else if (pathname.startsWith('/api/student')) {
+    if (studentPayload && (!studentPayload.is_email_verified || !studentPayload.has_password_set)) {
+      const allowedOnboardingApis = new Set([
+        '/api/student/me',
+        '/api/student/logout',
+        '/api/student/send-update-email-otp',
+        '/api/student/verify-update-email-otp',
+        '/api/student/set-password',
+        '/api/student/check-email-uniqueness',
+        '/api/student/update-profile',
+        '/api/student/signature',
+        '/api/student/latest-request',
+        `/api/student/${studentPayload.roll_no}`,
+      ]);
+      if (!allowedOnboardingApis.has(pathname)) {
+        return withCookies(
+          new NextResponse(
+            JSON.stringify({
+              error: 'Account onboarding incomplete. Please verify your email and set a permanent password.',
+              code: 'ONBOARDING_INCOMPLETE',
+            }),
+            { status: 403, headers: { 'content-type': 'application/json' } }
+          )
+        );
+      }
+    }
   }
 
   // ─── Protect UI Routes ────────────────────────────────────────────────────

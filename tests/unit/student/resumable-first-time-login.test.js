@@ -428,7 +428,7 @@ describe('Resumable First-Time Student Login & Email Verification Suite (PART 3 
       });
 
       const rawOtp = '654321';
-      const hashedOtp = crypto.createHash('sha256').update(rawOtp).digest('hex');
+      const hashedOtp = crypto.createHash('sha256').update(`${rawOtp}:${TEST_EMAIL.toLowerCase()}`).digest('hex');
 
       // OTP expired 5 minutes ago
       db.query.otpCodes.findFirst.mockResolvedValueOnce({
@@ -460,7 +460,7 @@ describe('Resumable First-Time Student Login & Email Verification Suite (PART 3 
       });
 
       const validOtp = '123456';
-      const storedHash = crypto.createHash('sha256').update(validOtp).digest('hex');
+      const storedHash = crypto.createHash('sha256').update(`${validOtp}:${TEST_EMAIL.toLowerCase()}`).digest('hex');
 
       db.query.otpCodes.findFirst.mockResolvedValueOnce({
         id: 99,
@@ -538,7 +538,7 @@ describe('Resumable First-Time Student Login & Email Verification Suite (PART 3 
       });
 
       const validOtp = '123456';
-      const storedHash = crypto.createHash('sha256').update(validOtp).digest('hex');
+      const storedHash = crypto.createHash('sha256').update(`${validOtp}:${TEST_EMAIL.toLowerCase()}`).digest('hex');
 
       // Request 1 arrives: OTP exists
       db.query.otpCodes.findFirst.mockResolvedValueOnce({
@@ -586,7 +586,7 @@ describe('Resumable First-Time Student Login & Email Verification Suite (PART 3 
       });
 
       const validOtp = '555888';
-      const storedHash = crypto.createHash('sha256').update(validOtp).digest('hex');
+      const storedHash = crypto.createHash('sha256').update(`${validOtp}:${TEST_EMAIL.toLowerCase()}`).digest('hex');
 
       db.query.otpCodes.findFirst.mockResolvedValueOnce({
         id: 202,

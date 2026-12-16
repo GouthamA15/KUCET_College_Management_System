@@ -6,6 +6,7 @@ import { sendInstitutionalEmail, EMAIL_CATEGORIES } from '@/lib/email';
 import crypto from 'crypto';
 import { apiError, apiResponse, getAuthUser } from '@/lib/api-utils';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { normalizeStudentEmail, hashStudentEmailOtp } from '@/lib/student-lifecycle';
 
 export async function POST(req) {
   try {
@@ -22,10 +23,9 @@ export async function POST(req) {
     try {
       const body = await req.json();
       const rollno = user.roll_no;
-      const rawEmail = body.email ? String(body.email) : '';
-      const email = rawEmail.trim().replace(/\s+/g, '').replace(/[^a-zA-Z0-9@.\-_]/g, '');
+      const email = normalizeStudentEmail(body.email);
 
-      if (!rollno || !email) {
+      if (!rollno || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return apiError('Missing roll number or email', 400);
       }
 
@@ -45,8 +45,8 @@ export async function POST(req) {
       
       const otp = crypto.randomInt(100000, 999999).toString();
 
-      // ─── FIX #4: Store OTP as SHA-256 hash — never plaintext ───
-      const otpHash = crypto.createHash('sha256').update(otp).digest('hex');
+      // Store OTP as SHA-256 hash bound to rollno's normalized target email — never plaintext
+      const otpHash = hashStudentEmailOtp(otp, email);
 
       const now = new Date();
       const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);

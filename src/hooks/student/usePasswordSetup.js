@@ -35,8 +35,8 @@ export default function usePasswordSetup(rollno) {
       toast.error('Passwords do not match');
       return false;
     }
-    if (newPassword.length < 6) {
-      toast.error('Password must be at least 6 characters long');
+    if (newPassword.length < 8 || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/.test(newPassword)) {
+      toast.error('Password must be at least 8 characters with uppercase, lowercase, number, and special character');
       return false;
     }
     setPasswordSaving(true);
