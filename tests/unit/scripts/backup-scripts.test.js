@@ -468,6 +468,19 @@ echo "-- MySQL dump ok ($2)"`
     }
   });
 
+  it('verify-restore-drill.mjs provisions database_backup_logs & audit_logs and closes getDb() pool cleanly', () => {
+    const drillSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'scripts/deployment/verify-restore-drill.mjs'),
+      'utf8'
+    );
+    expect(drillSource).toContain('CREATE TABLE database_backup_logs');
+    expect(drillSource).toContain('CREATE TABLE audit_logs');
+    expect(drillSource).toContain("FROM database_backup_logs WHERE filename = ?");
+    expect(drillSource).toContain("FROM audit_logs WHERE action = ? AND target_id = ?");
+    expect(drillSource).toContain('await getDb().end()');
+    expect(drillSource).toContain('process.exit(0)');
+  });
+
   it('KUCET-BKP-02: offsite-backup.sh pruning preserves the sole valid remote archive per prefix', () => {
     fs.writeFileSync(path.join(backupDir, 'kucet_cms_2026-12-14_02-00-01.sql.gz'), 'gzbytes');
     fs.writeFileSync(path.join(backupDir, 'kucet_cms_2026-12-14_02-00-01.sql.gz.sha256'), 'hash  file');

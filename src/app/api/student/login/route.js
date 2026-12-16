@@ -10,7 +10,7 @@ import { validateStudentDob, isDobFormat } from '@/lib/dob';
 
 const loginSchema = z.object({
   rollno: z.string().trim().toUpperCase().min(10, 'Roll number must be at least 10 characters').max(12, 'Roll number must not exceed 12 characters'),
-  dob: z.string().trim().min(1, 'Password or Date of Birth is required').max(255), // Can be DOB (8-10) or Password (up to 255)
+  dob: z.string().min(1, 'Password or Date of Birth is required').max(255), // Can be DOB (8-10) or Password (up to 255); do not trim passwords
   rememberMe: z.boolean().default(false)
 });
 

@@ -65,11 +65,31 @@ export const BACKUP_CONSTANTS = {
     EMERGENCY_PRE_RESTORE: 'EMERGENCY_PRE_RESTORE',
   },
 
+  // Supported backup engines
+  BACKUP_ENGINES: {
+    AUTO: 'auto',
+    NATIVE_CLI: 'native-cli',
+    MYSQLDUMP_NPM: 'mysqldump-npm',
+  },
+
+  // Explicit backup target environments
+  BACKUP_TARGET_ENVS: {
+    TESTING: 'testing',
+    PRODUCTION_VPS: 'production-vps',
+    STAGING: 'staging',
+    LOCAL: 'local',
+  },
+
+  // Cloudinary testing backup namespace (strictly scoped)
+  CLOUDINARY_BACKUP_FOLDER: 'kucet/backups',
+  CLOUDINARY_TESTING_PREFIX: 'kucet_testing_',
+
   // Statuses
   STATUS: {
     IN_PROGRESS: 'IN_PROGRESS',
     SUCCESS: 'SUCCESS',
     FAILED: 'FAILED',
+    PARTIAL_FAILURE: 'PARTIAL_FAILURE',
   },
 };
 
