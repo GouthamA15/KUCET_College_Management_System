@@ -57,8 +57,10 @@ export async function getStudentSubjectAttendance(studentId, assignmentId) {
       eq(labBatchAllocations.subject_code, assignment.subject_code),
       eq(labBatchAllocations.academic_year, assignment.academic_year),
       eq(labBatchAllocations.branch, assignment.branch),
-      eq(labBatchAllocations.semester, assignment.course_semester)
+      eq(labBatchAllocations.semester, assignment.course_semester),
+      eq(labBatchAllocations.status, 'PUBLISHED')
     ))
+    .orderBy(desc(labBatchAllocations.version))
     .limit(1);
 
     if (allocRows.length > 0) {

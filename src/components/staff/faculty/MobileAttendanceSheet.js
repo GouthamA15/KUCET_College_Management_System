@@ -19,7 +19,7 @@ const QRScannerPanel = dynamic(() => import('./QRScannerPanel'), {
 const formatDisplayDate = (dateStr) => formatDate(dateStr, '—');
 
 const MobileSubjectIdentityPanel = () => {
-  const { assignment } = useFacultyAttendance();
+  const { assignment, isLabSubject, selectedBatch, setSelectedBatch, isBatchBlocked } = useFacultyAttendance();
   return (
     <div className="bg-white border-b shadow-sm p-3 mb-4 sticky top-[52px] z-20">
       <div className="flex justify-between items-start gap-2">
@@ -34,6 +34,48 @@ const MobileSubjectIdentityPanel = () => {
           {assignment.is_active ? 'ACTIVE' : 'HISTORY'}
         </div>
       </div>
+
+      {isLabSubject && (
+        <div className="mt-2.5 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
+          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide shrink-0">Lab Batch:</span>
+          <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden flex-1 max-w-[260px]">
+            <button
+              type="button"
+              onClick={() => setSelectedBatch(0)}
+              className={`flex-1 py-1.5 text-[11px] font-bold transition-colors ${selectedBatch === 0 ? 'bg-[#0b3578] text-white' : 'bg-white text-slate-700'}`}
+            >
+              Whole Class
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedBatch(1)}
+              className={`flex-1 py-1.5 text-[11px] font-bold border-l border-r border-slate-200 transition-colors ${selectedBatch === 1 ? 'bg-blue-600 text-white' : 'bg-white text-slate-700'}`}
+            >
+              Batch 1
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedBatch(2)}
+              className={`flex-1 py-1.5 text-[11px] font-bold transition-colors ${selectedBatch === 2 ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700'}`}
+            >
+              Batch 2
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isBatchBlocked && (
+        <div className="mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-[11px] text-amber-900">
+          <p className="font-bold">Batch {selectedBatch} Not Configured</p>
+          <p className="mt-0.5 leading-snug">No published batch allocation exists for this practical subject. Configure and publish batches before recording Batch {selectedBatch} attendance.</p>
+          <a
+            href={`/staff/faculty/lab-allocations?branch=${encodeURIComponent(assignment.branch || '')}&semester=${encodeURIComponent(assignment.semester || assignment.course_semester || 1)}&academic_year=${encodeURIComponent(assignment.academic_year || '')}&subject=${encodeURIComponent(assignment.subject_code || '')}`}
+            className="inline-block mt-1.5 font-bold text-amber-800 underline"
+          >
+            Configure Lab Batches →
+          </a>
+        </div>
+      )}
     </div>
   );
 };
@@ -175,7 +217,7 @@ const MobilePendingSyncIndicator = () => {
       <div className="mt-2 flex gap-1 overflow-x-auto no-scrollbar">
         {pendingSyncs.map(p => (
           <div key={p.id} className="text-[8px] font-bold bg-white/60 text-amber-800 px-1.5 py-0.5 rounded border border-amber-100 whitespace-nowrap">
-            {formatDate(p.date)} • S{p.session}
+            {formatDate(p.date)} • S{p.session}{Number(p.batch_number) > 0 ? ` • B${p.batch_number}` : ''}
           </div>
         ))}
       </div>
@@ -188,6 +230,7 @@ const MobileLectureTopicInlinePanel = () => {
     assignment, 
     selectedDate, 
     selectedSession, 
+    selectedBatch,
     currentTopicCovered, 
     setCurrentTopicCovered, 
     dateValidation, 
@@ -214,6 +257,7 @@ const MobileLectureTopicInlinePanel = () => {
           assignment_id: assignment.id,
           date: selectedDate,
           session: selectedSession,
+          batch_number: selectedBatch,
           topic_covered: currentTopicCovered.trim()
         })
       });
@@ -250,6 +294,7 @@ const MobileLectureTopicInlinePanel = () => {
               assignmentId: assignment.id,
               date: selectedDate,
               session: selectedSession,
+              batchNumber: selectedBatch,
               initialTopic: currentTopicCovered || ''
             })}
             className="text-[10px] font-bold text-blue-700 hover:text-blue-900 underline cursor-pointer"
@@ -290,6 +335,8 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
     selectedDate,
     selectedSession,
     setSelectedSession,
+    selectedBatch,
+    isBatchBlocked,
     attendanceStatusMap,
     setAttendanceStatus,
     setBatchAttendanceStatus,
@@ -301,6 +348,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
     updatingStudentIds,
     bulkSubmitting,
     submitting,
+    isRosterReady,
     dateValidation,
     dayInfo,
     existingSessionsForSelectedDate,
@@ -320,7 +368,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
   const [reuseModalOpen, setReuseModalOpen] = useState(false);
 
   const handleOpenBulk = (status) => {
-    if (!assignment?.is_active || !dateValidation?.isValid || bulkSubmitting || submitting) return;
+    if (!assignment?.is_active || !dateValidation?.isValid || bulkSubmitting || submitting || loading || !isRosterReady || isBatchBlocked) return;
     setBulkModalStatus(status);
   };
 
@@ -503,7 +551,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
                     <button
                       type="button"
                       onClick={() => handleOpenBulk('PRESENT')}
-                      disabled={submitting || bulkSubmitting || !students.length || !assignment.is_active || !dateValidation.isValid}
+                      disabled={submitting || bulkSubmitting || loading || !isRosterReady || isBatchBlocked || !students.length || !assignment.is_active || !dateValidation.isValid}
                       className="bg-green-50 text-green-700 py-2.5 rounded-xl font-bold text-[10px] uppercase border-2 border-green-200 active:bg-green-100 disabled:opacity-50 cursor-pointer"
                     >
                       All Present
@@ -511,7 +559,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
                     <button
                       type="button"
                       onClick={() => handleOpenBulk('ABSENT')}
-                      disabled={submitting || bulkSubmitting || !students.length || !assignment.is_active || !dateValidation.isValid}
+                      disabled={submitting || bulkSubmitting || loading || !isRosterReady || isBatchBlocked || !students.length || !assignment.is_active || !dateValidation.isValid}
                       className="bg-red-50 text-red-700 py-2.5 rounded-xl font-bold text-[10px] uppercase border-2 border-red-200 active:bg-red-100 disabled:opacity-50 cursor-pointer"
                     >
                       All Absent
@@ -522,7 +570,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
                   <button
                     type="button"
                     onClick={() => setReuseModalOpen(true)}
-                    disabled={submitting || bulkSubmitting || !students.length || !assignment.is_active || !dateValidation.isValid}
+                    disabled={submitting || bulkSubmitting || loading || !isRosterReady || isBatchBlocked || !students.length || !assignment.is_active || !dateValidation.isValid}
                     className="w-full bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-2 border-indigo-200 py-2.5 rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-xs cursor-pointer disabled:opacity-50"
                   >
                     <svg className="w-3.5 h-3.5 text-indigo-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -681,7 +729,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
           <button
             type="button"
             onClick={() => handleSaveAttendance()}
-            disabled={submitting || !students.length}
+            disabled={submitting || loading || !isRosterReady || !students.length || isBatchBlocked}
             className="flex-1 bg-indigo-600 text-white font-black py-3 rounded-xl shadow-lg shadow-indigo-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2 uppercase tracking-wider text-sm disabled:bg-gray-300 disabled:shadow-none"
           >
             {submitting ? (
@@ -689,7 +737,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
             ) : (
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
             )}
-            Save Session S{selectedSession}
+            Save S{selectedSession}{selectedBatch > 0 ? ` • B${selectedBatch}` : ''}
             {isDraftDirty && (
               <span className="ml-1 text-[9px] bg-amber-400 text-amber-950 font-black px-1.5 py-0.5 rounded uppercase">
                 Draft
@@ -706,6 +754,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
         assignment={assignment}
         selectedDate={selectedDate}
         selectedSession={selectedSession}
+        destinationBatch={selectedBatch}
         currentStatusMap={attendanceStatusMap}
         onAttendanceReused={applyReusedAttendance}
       />
@@ -716,6 +765,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
         assignmentId={topicModalSession?.assignmentId}
         date={topicModalSession?.date}
         session={topicModalSession?.session}
+        batchNumber={topicModalSession?.batchNumber ?? selectedBatch}
         initialTopic={topicModalSession?.initialTopic || currentTopicCovered || ''}
         onClose={() => setTopicModalSession(null)}
         onTopicSaved={(newTopic) => {
@@ -729,6 +779,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
 
   {/* Follow Previous Mobile Button Component */}
   function FollowPreviousMobileButton({ assignment, prevSession, selectedDate, students, setBatchAttendanceStatus }) {
+    const { selectedBatch } = useFacultyAttendance();
     const [loading, setLoading] = useState(false);
 
     const handleFollow = async () => {
@@ -737,7 +788,7 @@ export default function MobileAttendanceSheet({ onBack, mode }) {
       try {
         const url = `/api/staff/faculty/attendance/status?assignment_id=${assignment.id}&date=${encodeURIComponent(
           selectedDate,
-        )}&session=${encodeURIComponent(prevSession)}`;
+        )}&session=${encodeURIComponent(prevSession)}&batch=${encodeURIComponent(selectedBatch)}`;
         const res = await fetch(url);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to fetch previous session');

@@ -1,7 +1,7 @@
 import { wrapHandler, apiError, apiResponse } from '@/lib/api-utils';
 import { db } from '@/db';
 import { branchTimetable, timetableInstances, syllabusSubjects, timetableSlotFaculty, staffAccounts, staffAccountRoles, staffRoles } from '@/db/schema';
-import { eq, and, sql, or, inArray, ne } from 'drizzle-orm';
+import { eq, and, sql, or, inArray, ne, not } from 'drizzle-orm';
 import { z } from 'zod';
 import { isAcademicScopeAllowed } from '@/lib/academic-authorization';
 
@@ -89,7 +89,10 @@ export const POST = wrapHandler({
       // Check conflict for each assigned faculty member
       for (const fId of allFacultyIds) {
         const conflictWhere = [
-          eq(branchTimetable.faculty_id, fId),
+          or(
+            eq(branchTimetable.faculty_id, fId),
+            sql`EXISTS (SELECT 1 FROM timetable_slot_faculty tsf WHERE tsf.slot_id = ${branchTimetable.id} AND tsf.faculty_id = ${fId})`
+          ),
           eq(branchTimetable.day_of_week, day_of_week),
           eq(branchTimetable.period_number, period),
           or(
@@ -98,6 +101,21 @@ export const POST = wrapHandler({
           )
         ];
 
+        // Concurrent batch supervision: allow the same faculty to supervise Batch 1 and Batch 2
+        // of the same practical subject for the same class cohort during the same period.
+        if (batch_number === 1 || batch_number === 2) {
+          const otherBatch = batch_number === 1 ? 2 : 1;
+          conflictWhere.push(
+            not(and(
+              eq(branchTimetable.branch, instance.branch),
+              eq(branchTimetable.semester, instance.semester),
+              eq(branchTimetable.academic_year, instance.academic_year),
+              eq(branchTimetable.subject_code, subject_code),
+              eq(branchTimetable.batch_number, otherBatch)
+            ))
+          );
+        }
+
         if (existingSlotId) {
           conflictWhere.push(ne(branchTimetable.id, existingSlotId));
         }
@@ -105,7 +123,11 @@ export const POST = wrapHandler({
         const conflictRows = await db.select({
           id: branchTimetable.id,
           subject_code: branchTimetable.subject_code,
-          subject_name: syllabusSubjects.subject_name
+          subject_name: syllabusSubjects.subject_name,
+          branch: branchTimetable.branch,
+          semester: branchTimetable.semester,
+          academic_year: branchTimetable.academic_year,
+          batch_number: branchTimetable.batch_number
         })
         .from(branchTimetable)
         .leftJoin(syllabusSubjects, eq(branchTimetable.subject_code, syllabusSubjects.subject_code))
@@ -113,7 +135,19 @@ export const POST = wrapHandler({
         .where(and(...conflictWhere))
         .limit(1);
 
-        if (conflictRows.length > 0) {
+        const genuineConflicts = conflictRows.filter((row) => {
+          const isSameCohortOtherBatch =
+            (batch_number === 1 || batch_number === 2) &&
+            (row.batch_number === 1 || row.batch_number === 2) &&
+            row.batch_number !== batch_number &&
+            row.branch === instance.branch &&
+            Number(row.semester) === Number(instance.semester) &&
+            row.academic_year === instance.academic_year &&
+            row.subject_code === subject_code;
+          return !isSameCohortOtherBatch;
+        });
+
+        if (genuineConflicts.length > 0) {
           return apiError(`Faculty Conflict: Instructor (ID: ${fId}) already assigned during Period ${period} (${day_of_week}).`, 400);
         }
       }
@@ -131,20 +165,50 @@ export const POST = wrapHandler({
           )
         ];
 
+        // Allow sharing the same lab room between concurrent Batch 1 and Batch 2 of the same class practical
+        if (batch_number === 1 || batch_number === 2) {
+          const otherBatch = batch_number === 1 ? 2 : 1;
+          roomConflictWhere.push(
+            not(and(
+              eq(branchTimetable.branch, instance.branch),
+              eq(branchTimetable.semester, instance.semester),
+              eq(branchTimetable.academic_year, instance.academic_year),
+              eq(branchTimetable.subject_code, subject_code),
+              eq(branchTimetable.batch_number, otherBatch)
+            ))
+          );
+        }
+
         if (existingSlotId) {
           roomConflictWhere.push(ne(branchTimetable.id, existingSlotId));
         }
 
         const roomConflicts = await db.select({
           id: branchTimetable.id,
-          subject_code: branchTimetable.subject_code
+          subject_code: branchTimetable.subject_code,
+          branch: branchTimetable.branch,
+          semester: branchTimetable.semester,
+          academic_year: branchTimetable.academic_year,
+          batch_number: branchTimetable.batch_number
         })
         .from(branchTimetable)
         .leftJoin(timetableInstances, eq(branchTimetable.timetable_instance_id, timetableInstances.id))
         .where(and(...roomConflictWhere))
         .limit(1);
 
-        if (roomConflicts.length > 0) {
+        const genuineRoomConflicts = roomConflicts.filter((row) => {
+          const isSameCohortOtherBatch =
+            (batch_number === 1 || batch_number === 2) &&
+            (row.batch_number === 1 || row.batch_number === 2) &&
+            row.batch_number !== batch_number &&
+            row.branch === instance.branch &&
+            Number(row.semester) === Number(instance.semester) &&
+            row.academic_year === instance.academic_year &&
+            row.subject_code === subject_code;
+          return !isSameCohortOtherBatch;
+        });
+
+        if (genuineRoomConflicts.length > 0) {
           return apiError(`Room Conflict: Room "${trimmedRoom}" is already booked during Period ${period} (${day_of_week}).`, 400);
         }
       }

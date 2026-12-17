@@ -145,6 +145,8 @@ export async function GET(request) {
                     AND lba.academic_year = ${targetAcademicYear}
                     AND lba.branch = ${branch}
                     AND lba.semester = ${targetSemester}
+                    AND lba.status = 'PUBLISHED'
+                  ORDER BY lba.version DESC
                   LIMIT 1
                 )
                 OR EXISTS (

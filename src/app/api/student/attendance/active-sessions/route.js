@@ -92,6 +92,8 @@ export async function GET(request) {
             AND lba.academic_year = ${academicYear}
             AND lba.branch = ${branch}
             AND lba.semester = ${semester}
+            AND lba.status = 'PUBLISHED'
+            AND (${attendanceSessions.allocation_id} IS NULL OR lba.id = ${attendanceSessions.allocation_id})
         )`
       )
     ));

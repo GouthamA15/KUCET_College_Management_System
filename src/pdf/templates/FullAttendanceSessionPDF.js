@@ -507,7 +507,7 @@ export default function FullAttendanceExportPDF({
             letter
           );
         }),
-        h(Text, { style: [styles.tdCell, { width: colCond, fontFamily: 'Helvetica-Bold' }] }, String(totalConducted)),
+        h(Text, { style: [styles.tdCell, { width: colCond, fontFamily: 'Helvetica-Bold' }] }, String(st.totalConducted ?? totalConducted)),
         h(Text, { style: [styles.tdCell, { width: colPres, color: '#16a34a', fontFamily: 'Helvetica-Bold' }] }, String(st.totalPresent ?? 0)),
         h(Text, { style: [styles.tdCell, { width: colAbs, color: '#dc2626', fontFamily: 'Helvetica-Bold' }] }, String(st.totalAbsent ?? 0)),
         h(Text, { style: [styles.tdCellLast, { width: colPct, color: pctColor, fontFamily: 'Helvetica-Bold' }] }, `${pct}%`)
@@ -521,14 +521,15 @@ export default function FullAttendanceExportPDF({
       h(Text, { style: [styles.thCell, { width: colSNo }] }, '#'),
       h(Text, { style: [styles.thCell, { width: colRoll }] }, 'Roll Number'),
       h(Text, { style: [styles.thCell, { width: colName, textAlign: 'left', paddingLeft: 4 }] }, 'Student Name'),
-      ...chunkSessions.map((s, sIdx) =>
-        h(
+      ...chunkSessions.map((s, sIdx) => {
+        const batchSuffix = Number(s.batch_number) > 0 ? ` B${s.batch_number}` : '';
+        return h(
           View,
           { key: `th-s-${s.key || sIdx}`, style: [styles.thCellSession, { width: sessionCol }] },
           h(Text, { style: styles.thDateText }, formatShortDate(s.displayDate || s.date, sessionCol)),
-          h(Text, { style: styles.thSessionText }, sessionCol >= 48 ? `Session S${s.session || 1}` : `S${s.session || 1}`)
-        )
-      ),
+          h(Text, { style: styles.thSessionText }, sessionCol >= 48 ? `S${s.session || 1}${batchSuffix}` : `S${s.session || 1}${batchSuffix}`)
+        );
+      }),
       h(Text, { style: [styles.thCell, { width: colCond }] }, colCond >= 45 ? 'Conducted' : 'Cond'),
       h(Text, { style: [styles.thCell, { width: colPres }] }, colPres >= 45 ? 'Present' : 'Pres'),
       h(Text, { style: [styles.thCell, { width: colAbs }] }, colAbs >= 45 ? 'Absent' : 'Abs'),
@@ -542,16 +543,16 @@ export default function FullAttendanceExportPDF({
           { style: styles.summaryTotalsRow },
           h(Text, { style: [styles.tdCell, { width: colSNo, fontFamily: 'Helvetica-Bold' }] }, 'Σ'),
           h(Text, { style: [styles.tdCell, { width: colRoll, fontFamily: 'Helvetica-Bold' }] }, 'TOTALS'),
-          h(Text, { style: [styles.tdCellLeft, { width: colName, fontFamily: 'Helvetica-Bold' }] }, 'Present / Enrolled'),
+          h(Text, { style: [styles.tdCellLeft, { width: colName, fontFamily: 'Helvetica-Bold' }] }, 'Present / Eligible'),
           ...chunkSessions.map((s, sIdx) => {
-            const stat = sessionStats[s.key] || { presentCount: 0, totalCount: totalEnrolled };
+            const stat = sessionStats[s.key] || { presentCount: 0, eligibleCount: totalEnrolled };
             return h(
               Text,
               {
                 key: `stat-${s.key || sIdx}`,
                 style: [styles.tdCell, { width: sessionCol, color: '#0b3578', fontFamily: 'Helvetica-Bold', fontSize: 6.2 }],
               },
-              `${stat.presentCount}/${totalEnrolled}`
+              `${stat.presentCount}/${stat.eligibleCount || totalEnrolled}`
             );
           }),
           h(Text, { style: [styles.tdCell, { width: colCond, fontFamily: 'Helvetica-Bold' }] }, '—'),

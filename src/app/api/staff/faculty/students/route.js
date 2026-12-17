@@ -11,6 +11,7 @@ import { eq, and, asc, sql, or, like } from 'drizzle-orm';
 import { apiResponse, apiError, getAuthUser } from '@/lib/api-utils';
 import { branchCodes } from '@/lib/rollNumber';
 import { buildBranchRollCondition, buildStudyYearCondition } from '@/lib/cohort-sql';
+import { LabBatchAllocationService } from '@/services/academic/LabBatchAllocationService';
 import logger from '@/lib/logger';
 import { getAssetUrl } from '@/lib/assets';
 
@@ -21,9 +22,13 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const assignment_id = searchParams.get('assignment_id') ? parseInt(searchParams.get('assignment_id')) : null;
-    const batch = searchParams.get('batch') ? parseInt(searchParams.get('batch')) : null;
+    const batchRaw = searchParams.get('batch');
+    const batch = batchRaw !== null && batchRaw !== '' ? parseInt(batchRaw, 10) : null;
 
     if (!assignment_id) return apiError('Assignment ID is required', 400);
+    if (batch !== null && (isNaN(batch) || batch < 0 || batch > 2)) {
+      return apiError('Invalid batch parameter. Allowed values are 0 (Whole Class), 1 (Batch 1), or 2 (Batch 2).', 400);
+    }
 
     // 1. Verify assignment existence
     const assignments = await db.select({
@@ -90,6 +95,38 @@ export async function GET(request) {
     const branchCode = Object.keys(branchCodes).find(key => branchCodes[key] === branch);
     if (!branchCode) return apiError('Invalid branch in assignment', 400);
 
+    // 4b. When batch 1 or 2 is requested, resolve authoritative PUBLISHED allocation metadata
+    let batchMeta = { batch_configured: true, allocation_id: null, batch_number: batch || 0 };
+    if (batch === 1 || batch === 2) {
+      const pubAlloc = await LabBatchAllocationService.getPublishedAllocationRecord({
+        academicYear: academic_year,
+        branch,
+        semester: course_semester,
+        subjectCode: subject_code
+      });
+
+      if (!pubAlloc) {
+        return apiResponse({
+          data: [],
+          sessions: [],
+          meta: {
+            batch_configured: false,
+            allocation_id: null,
+            batch_number: batch,
+            message: `No published Batch ${batch} allocation exists for ${subject_code} (${branch} Sem ${course_semester}, ${academic_year}).`
+          }
+        });
+      }
+
+      batchMeta = {
+        batch_configured: true,
+        allocation_id: pubAlloc.id,
+        batch_number: batch,
+        batch_1_name: pubAlloc.batch_1_name,
+        batch_2_name: pubAlloc.batch_2_name
+      };
+    }
+
     /**
      * Cohort Logic with Detentions:
      * A student is in studyingYear if: (EffectiveYear - EntryYear + 1) - Offset = studyingYear
@@ -139,7 +176,7 @@ export async function GET(request) {
       pfp: s.has_pfp ? getAssetUrl(s.has_pfp) : null
     }));
 
-    return apiResponse({ data: formattedStudents, sessions: [] });
+    return apiResponse({ data: formattedStudents, sessions: [], meta: batchMeta });
   } catch (error) {
     logger.error('Students Fetch Error:', error);
     return apiError('Internal Server Error', 500);

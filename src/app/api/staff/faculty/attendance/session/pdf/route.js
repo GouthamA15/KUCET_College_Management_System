@@ -10,7 +10,8 @@ import {
   attendanceSessions, 
   students,
   staffAccounts,
-  facultySubstitutions
+  facultySubstitutions,
+  syllabusSubjects
 } from '@/db/schema';
 import { eq, and, asc } from 'drizzle-orm';
 import { formatDate, formatDateTime } from '@/lib/date';
@@ -88,7 +89,18 @@ export async function GET(request) {
     const assignment = assignments[0];
 
     // Resolve canonical subject category (Theory vs Practical / Laboratory)
-    const normType = assignment.canonical_subject_type ? String(assignment.canonical_subject_type).trim().toLowerCase() : null;
+    let queriedSubjectType = assignment.canonical_subject_type || null;
+    if (!queriedSubjectType && typeof db?.query?.syllabusSubjects?.findFirst === 'function' && syllabusSubjects) {
+      try {
+        const subRow = await db.query.syllabusSubjects.findFirst({
+          where: eq(syllabusSubjects.subject_code, assignment.subject_code)
+        });
+        queriedSubjectType = subRow?.subject_type || null;
+      } catch (_subErr) {
+        // Non-fatal fallback
+      }
+    }
+    const normType = queriedSubjectType ? String(queriedSubjectType).trim().toLowerCase() : null;
     const sName = (assignment.subject_name || '').toLowerCase();
     const sCode = (assignment.subject_code || '').toUpperCase();
     const isLab = normType === 'lab' || (!normType && (sName.includes('lab') || sName.includes('practical') || sName.includes('laboratory') || sCode.endsWith('L')));

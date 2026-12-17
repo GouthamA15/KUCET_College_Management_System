@@ -96,14 +96,17 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
           if (Array.isArray(data.data.submittedSessions) && data.data.submittedSessions.length > 0) {
             setSubmittedSessions(data.data.submittedSessions);
           } else {
-            // Client-side fallback: group attendance records by (date, session)
+            // Client-side fallback: group attendance records by session_id or (date, session, batch_number)
             const map = new Map();
             for (const r of attendanceList) {
-              const key = `${r.date}__${r.session}`;
+              const bNum = Number(r.batch_number) || 0;
+              const key = r.session_id ? `sid_${r.session_id}` : `${r.date}__${r.session}__B${bNum}`;
               if (!map.has(key)) {
                 map.set(key, {
+                  session_id: r.session_id || null,
                   date: r.date,
                   session: r.session,
+                  batch_number: bNum,
                   total_students: 0,
                   present_count: 0,
                   submitted_at: r.submitted_at || r.created_at || null,
@@ -120,8 +123,10 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
             }
 
             const derived = Array.from(map.values()).map(s => ({
+              session_id: s.session_id,
               date: s.date,
               session: s.session,
+              batch_number: s.batch_number,
               topic_covered: null,
               submitted_at: s.submitted_at,
               is_historical: !s.has_verified_submitted_at,
@@ -129,7 +134,8 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
               present_count: s.present_count
             })).sort((a, b) => {
               if (a.date !== b.date) return b.date.localeCompare(a.date);
-              return b.session - a.session;
+              if (a.session !== b.session) return b.session - a.session;
+              return (a.batch_number || 0) - (b.batch_number || 0);
             });
 
             setSubmittedSessions(derived);
@@ -157,6 +163,7 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
       assignmentId: assignment.id,
       date: session.date,
       session: session.session,
+      batchNumber: session.batch_number || 0,
       initialTopic: session.topic_covered || ''
     });
   };
@@ -165,7 +172,11 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
     if (!topicModalSession) return;
     setSubmittedSessions((prev) =>
       prev.map((s) => {
-        if (s.date === topicModalSession.date && s.session === topicModalSession.session) {
+        if (
+          s.date === topicModalSession.date &&
+          s.session === topicModalSession.session &&
+          (s.batch_number || 0) === (topicModalSession.batchNumber || 0)
+        ) {
           return { ...s, topic_covered: newTopic };
         }
         return s;
@@ -393,12 +404,17 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-100">
                   {submittedSessions.map((session, idx) => {
-                    const sessionRecords = historyData.filter(r => r.date === session.date && r.session === session.session);
+                    const sessBatch = Number(session.batch_number) || 0;
+                    const sessionRecords = historyData.filter(r =>
+                      session.session_id && r.session_id
+                        ? r.session_id === session.session_id
+                        : (r.date === session.date && r.session === session.session && (Number(r.batch_number) || 0) === sessBatch)
+                    );
                     const presentCount = session.present_count ?? sessionRecords.filter(r => r.status === 'PRESENT').length;
                     const totalCount = session.total_students ?? sessionRecords.length;
                     const percentage = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 0;
                     
-                    const sessionKey = `${session.date}-${session.session}-${idx}`;
+                    const sessionKey = `${session.date}-${session.session}-B${sessBatch}-${idx}`;
                     const isExpanded = expandedSession === sessionKey;
 
                     return (
@@ -408,9 +424,16 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
                             {formatDate(session.date)}
                           </td>
                           <td className="px-4 py-4 whitespace-nowrap text-center">
-                            <span className="bg-indigo-50 text-indigo-900 text-xs font-black px-2.5 py-1 rounded-md uppercase border border-indigo-100">
-                              S{session.session}
-                            </span>
+                            <div className="inline-flex items-center gap-1">
+                              <span className="bg-indigo-50 text-indigo-900 text-xs font-black px-2.5 py-1 rounded-md uppercase border border-indigo-100">
+                                S{session.session}
+                              </span>
+                              {sessBatch > 0 && (
+                                <span className={`text-[10px] font-black px-2 py-0.5 rounded uppercase border ${sessBatch === 1 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
+                                  Batch {sessBatch}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-6 py-4 text-sm max-w-xs">
                             {session.topic_covered ? (
@@ -533,12 +556,17 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
             {/* Mobile Card View */}
             <div className="md:hidden flex flex-col divide-y divide-gray-100 bg-gray-50">
               {submittedSessions.map((session, idx) => {
-                const sessionRecords = historyData.filter(r => r.date === session.date && r.session === session.session);
+                const sessBatch = Number(session.batch_number) || 0;
+                const sessionRecords = historyData.filter(r =>
+                  session.session_id && r.session_id
+                    ? r.session_id === session.session_id
+                    : (r.date === session.date && r.session === session.session && (Number(r.batch_number) || 0) === sessBatch)
+                );
                 const presentCount = session.present_count ?? sessionRecords.filter(r => r.status === 'PRESENT').length;
                 const totalCount = session.total_students ?? sessionRecords.length;
                 const percentage = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 0;
                 
-                const sessionKey = `${session.date}-${session.session}-${idx}`;
+                const sessionKey = `${session.date}-${session.session}-B${sessBatch}-${idx}`;
                 const isExpanded = expandedSession === sessionKey;
 
                 return (
@@ -550,6 +578,11 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
                           <span className="bg-indigo-50 text-indigo-900 text-[10px] font-black px-2 py-0.5 rounded-md uppercase border border-indigo-100">
                             Session {session.session}
                           </span>
+                          {sessBatch > 0 && (
+                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase border ${sessBatch === 1 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
+                              B{sessBatch}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-3">
                           <a
@@ -659,6 +692,7 @@ export default function AttendanceHistoryViewer({ assignment, onBack }) {
         assignmentId={topicModalSession?.assignmentId}
         date={topicModalSession?.date}
         session={topicModalSession?.session}
+        batchNumber={topicModalSession?.batchNumber || 0}
         initialTopic={topicModalSession?.initialTopic || ''}
         onClose={() => setTopicModalSession(null)}
         onTopicSaved={handleTopicSavedInHistory}

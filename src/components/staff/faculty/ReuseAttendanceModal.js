@@ -26,6 +26,7 @@ export default function ReuseAttendanceModal({
   assignment,
   selectedDate,
   _selectedSession,
+  destinationBatch = 0,
   currentStatusMap = {},
   onAttendanceReused,
 }) {
@@ -57,7 +58,8 @@ export default function ReuseAttendanceModal({
     setPendingSessionData(null);
 
     const dateParam = filterDateOnly && selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : '';
-    const url = `/api/staff/faculty/attendance/reuse/eligible-sessions?assignment_id=${assignment.id}${dateParam}`;
+    const batchParam = `&batch=${Number(destinationBatch) || 0}`;
+    const url = `/api/staff/faculty/attendance/reuse/eligible-sessions?assignment_id=${assignment.id}${dateParam}${batchParam}`;
 
     fetch(url)
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
@@ -80,7 +82,7 @@ export default function ReuseAttendanceModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, assignment?.id, selectedDate, filterDateOnly]);
+  }, [isOpen, assignment?.id, selectedDate, filterDateOnly, destinationBatch]);
 
   // Handle Escape key
   useEffect(() => {
@@ -114,7 +116,7 @@ export default function ReuseAttendanceModal({
 
     setFetchingSessionData(true);
     try {
-      const url = `/api/staff/faculty/attendance/reuse/session-data?destination_assignment_id=${assignment.id}&source_session_id=${sourceSession.session_id}`;
+      const url = `/api/staff/faculty/attendance/reuse/session-data?destination_assignment_id=${assignment.id}&source_session_id=${sourceSession.session_id}&destination_batch=${Number(destinationBatch) || 0}`;
       const res = await fetch(url);
       const data = await res.json();
 
@@ -190,7 +192,10 @@ export default function ReuseAttendanceModal({
           {cohort && (
             <div className="mt-2.5 inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-white/10 text-[11px] text-blue-100 border border-white/10">
               <span className="font-semibold uppercase">Cohort:</span>
-              <span>{cohort.branch} • Semester {cohort.course_semester} • {cohort.academic_year}</span>
+              <span>
+                {cohort.branch} • Semester {cohort.course_semester} • {cohort.academic_year}
+                {Number(destinationBatch) > 0 ? ` • Batch ${destinationBatch}` : ''}
+              </span>
             </div>
           )}
         </div>

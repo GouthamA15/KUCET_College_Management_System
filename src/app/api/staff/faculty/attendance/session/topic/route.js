@@ -17,16 +17,18 @@ export async function PATCH(request) {
       assignment_id: z.preprocess(v => Number(v), z.number().int().positive()),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       session: z.preprocess(v => Number(v), z.number().int().min(1).max(8)),
+      batch_number: z.preprocess(v => v !== undefined && v !== null ? Number(v) : 0, z.number().int().min(0).max(2).default(0)),
       topic_covered: z.string().trim().min(2, 'Topic covered is required (minimum 2 characters)').max(500, 'Topic covered cannot exceed 500 characters')
     });
 
     const validatedData = topicSchema.parse(json);
-    const { assignment_id, date, session, topic_covered } = validatedData;
+    const { assignment_id, date, session, batch_number = 0, topic_covered } = validatedData;
 
     const result = await AttendanceService.updateLectureTopic({
       assignmentId: assignment_id,
       date,
       sessionNumber: session,
+      ...(batch_number > 0 ? { batchNumber: batch_number } : {}),
       topicCovered: topic_covered,
       user
     });

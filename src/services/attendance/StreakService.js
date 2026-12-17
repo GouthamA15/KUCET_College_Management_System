@@ -352,7 +352,7 @@ export class StreakService {
       assignments,
       assignmentMap,
       studentBatchByCohortSubject,
-      studentBatchBySubject,
+      studentBatchByAllocationId,
       allSessions,
       studentRecords,
     } = await UnifiedAttendanceRepository.getStreakCalculationDataset({
@@ -412,8 +412,8 @@ export class StreakService {
 
       const cohortKey = `${assignment.academic_year}_${assignment.course_semester}_${assignment.subject_code}`;
       const allocatedBatch =
+        (session.allocation_id ? studentBatchByAllocationId?.get(Number(session.allocation_id)) : null) ??
         studentBatchByCohortSubject.get(cohortKey) ??
-        studentBatchBySubject.get(assignment.subject_code) ??
         null;
       const batchNum = session.batch_number || 0;
       const sessionSlotKey = `${session.assignment_id}_${normalizeDateStr(session.attendance_date)}_${session.session_number}`;

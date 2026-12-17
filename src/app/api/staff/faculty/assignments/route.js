@@ -58,8 +58,18 @@ export async function GET(request) {
         conditions.push(inArray(facultySubjectAssignments.id, subIds));
       }
 
-      if (user.is_hod && user.branch) {
-        conditions.push(eq(facultySubjectAssignments.branch, user.branch));
+      if (user.is_hod) {
+        const hodBranches = [
+          ...(Array.isArray(user.hod_branches) ? user.hod_branches : []),
+          ...(user.hod_department_code ? [user.hod_department_code] : []),
+          ...(!user.hod_department_code && !(Array.isArray(user.hod_branches) && user.hod_branches.length > 0) && user.branch ? [user.branch] : [])
+        ]
+          .filter(Boolean)
+          .map(b => String(b).trim().toUpperCase());
+        const uniqueHodBranches = [...new Set(hodBranches)];
+        if (uniqueHodBranches.length > 0) {
+          conditions.push(inArray(facultySubjectAssignments.branch, uniqueHodBranches));
+        }
       }
 
       const baseQuery = db.select({

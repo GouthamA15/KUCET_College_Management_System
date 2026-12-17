@@ -1,6 +1,6 @@
 import { db } from '@/db';
 import { semesters } from '@/db/schema';
-import { sql, desc, asc } from 'drizzle-orm';
+import { sql, desc, asc, eq, and, inArray } from 'drizzle-orm';
 import { Clock } from './clock.js';
 import { getEntryYearFromRoll, getAdmissionTypeFromRoll } from './rollNumber';
 import { 
@@ -209,6 +209,80 @@ export async function isSemesterActive(semester, assignmentAcademicYear) {
 
   return session.academicYear === assignmentAcademicYear &&
          (session.semester % 2 === semester % 2);
+}
+
+/**
+ * Determines authoritatively from institutional `semesters` boundaries (and archive logs)
+ * whether the specified academic period has officially ended as of server Clock.now().
+ * Fails closed (`ended: false`) when no semester boundary is configured or the period is still active/upcoming.
+ */
+export async function hasSemesterEnded({ academicYear, semester, context = null } = {}) {
+  if (!academicYear || semester === undefined || semester === null) {
+    return { ended: false, endDate: null, reason: 'Missing academicYear or semester' };
+  }
+
+  const semNum = Number(semester);
+  const calendarTerm = ((semNum - 1) % 2) + 1;
+  const nowStr = formatDate(Clock.now(context));
+
+  try {
+    if (typeof db?.select === 'function' && semesters) {
+      const termFilter = calendarTerm !== semNum
+        ? inArray(semesters.semester, [semNum, calendarTerm])
+        : eq(semesters.semester, semNum);
+
+      const rows = await db.select({
+        academic_year: semesters.academic_year,
+        semester: semesters.semester,
+        start_date: semesters.start_date,
+        end_date: semesters.end_date
+      })
+      .from(semesters)
+      .where(and(
+        eq(semesters.academic_year, academicYear),
+        termFilter
+      ))
+      .orderBy(desc(semesters.end_date))
+      .limit(1);
+
+      if (rows && rows.length > 0) {
+        const rawEnd = rows[0].end_date;
+        const endDate = rawEnd instanceof Date
+          ? formatDate(rawEnd)
+          : (rawEnd ? String(rawEnd).slice(0, 10) : null);
+        if (!endDate) {
+          return { ended: false, endDate: null, reason: 'Semester end_date is not configured' };
+        }
+        const ended = endDate < nowStr;
+        return {
+          ended,
+          endDate,
+          reason: ended ? null : `Semester ${academicYear} (Sem ${semNum}) ends on ${endDate}`
+        };
+      }
+    }
+
+    // Fallback check: permanently archived academic semester in archive_operations_log
+    const { archiveOperationsLog } = await import('@/db/schema');
+    if (typeof db?.select === 'function' && archiveOperationsLog) {
+      const archiveRows = await db.select({ id: archiveOperationsLog.id })
+        .from(archiveOperationsLog)
+        .where(and(
+          eq(archiveOperationsLog.archive_type, 'SEMESTER'),
+          eq(archiveOperationsLog.academic_year, academicYear)
+        ))
+        .limit(1);
+
+      if (archiveRows && archiveRows.length > 0) {
+        return { ended: true, endDate: null, reason: null };
+      }
+    }
+  } catch (_e) {
+    // Fail closed if period status cannot be established
+    return { ended: false, endDate: null, reason: 'Unable to verify semester boundary' };
+  }
+
+  return { ended: false, endDate: null, reason: 'Semester boundary not configured as completed' };
 }
 
 export const CANONICAL_SUBJECT_TYPES = ['theory', 'lab'];

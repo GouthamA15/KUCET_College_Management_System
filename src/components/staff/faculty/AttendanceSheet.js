@@ -20,7 +20,7 @@ const QRScannerPanel = dynamic(() => import('./QRScannerPanel'), {
 const formatDisplayDate = (dateStr) => formatDate(dateStr, '—');
 
 const SubjectIdentityPanel = () => {
-  const { assignment, selectedBatch, setSelectedBatch, isLabSubject } = useFacultyAttendance();
+  const { assignment, selectedBatch, setSelectedBatch, isLabSubject, batchAllocationMeta, isBatchBlocked, students, isRosterReady, loading } = useFacultyAttendance();
   return (
   <div className="bg-white border-2 border-gray-200 p-4 rounded-lg mb-6">
     <div className="flex justify-between items-center border-b-2 border-gray-200 pb-2 mb-4">
@@ -86,11 +86,30 @@ const SubjectIdentityPanel = () => {
             </button>
           </div>
         </div>
-        {selectedBatch > 0 && (
-          <span className="text-xs text-blue-800 font-semibold bg-blue-50 border border-blue-100 px-2.5 py-1 rounded-md">
-            Active Batch: <span className="font-bold underline">Batch {selectedBatch}</span>
-          </span>
-        )}
+        <span className="text-xs text-blue-800 font-semibold bg-blue-50 border border-blue-100 px-2.5 py-1 rounded-md">
+          {loading || !isRosterReady
+            ? `Loading ${selectedBatch === 0 ? 'Whole Class' : `Batch ${selectedBatch}`} roster…`
+            : (
+              <>
+                Active Scope: <span className="font-bold underline">{selectedBatch === 0 ? 'Whole Class' : `Batch ${selectedBatch}`}</span>
+                {` • ${students.length} Students`}
+                {selectedBatch > 0 && batchAllocationMeta?.allocation_id ? ' (Allocated)' : ''}
+              </>
+            )}
+        </span>
+      </div>
+    )}
+    {isBatchBlocked && (
+      <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <span>
+          <strong>Batch {selectedBatch} Not Configured:</strong> No published lab batch allocation exists for this practical subject and academic period. Configure and publish Batch 1 &amp; Batch 2 allocations before recording batch attendance.
+        </span>
+        <a
+          href={`/staff/faculty/lab-allocations?branch=${encodeURIComponent(assignment.branch || '')}&semester=${encodeURIComponent(assignment.semester || assignment.course_semester || 1)}&academic_year=${encodeURIComponent(assignment.academic_year || '')}&subject=${encodeURIComponent(assignment.subject_code || '')}`}
+          className="px-3 py-1.5 bg-amber-600 text-white rounded-md font-bold text-[11px] hover:bg-amber-700 shrink-0 text-center"
+        >
+          Configure Lab Batches
+        </a>
       </div>
     )}
   </div>
@@ -261,7 +280,7 @@ const SessionSelector = () => {
 };
 
 const SaveControls = () => {
-  const { assignment, submitting, students, dateValidation, existingSessionsForSelectedDate, selectedSession, handleSaveAttendance, handleDeleteAttendance, isDraftDirty } =
+  const { assignment, submitting, loading, isRosterReady, isBatchBlocked, students, dateValidation, existingSessionsForSelectedDate, selectedSession, handleSaveAttendance, handleDeleteAttendance, isDraftDirty } =
     useFacultyAttendance();
 
   return (
@@ -277,7 +296,7 @@ const SaveControls = () => {
             <button
               type="button"
               onClick={() => handleSaveAttendance()}
-              disabled={submitting || !students.length || !dateValidation.isValid || !assignment.is_active}
+              disabled={submitting || loading || !isRosterReady || isBatchBlocked || !students.length || !dateValidation.isValid || !assignment.is_active}
               className="px-4 py-2 bg-gray-900 text-white text-xs font-bold uppercase tracking-wide border border-gray-900 disabled:opacity-60 flex items-center gap-1.5"
             >
               {submitting ? (
@@ -312,7 +331,7 @@ const SaveControls = () => {
 };
 
 const FollowPreviousButton = () => {
-  const { assignment, selectedSession, selectedDate, existingSessionsForSelectedDate, setBatchAttendanceStatus, students } = useFacultyAttendance();
+  const { assignment, selectedSession, selectedBatch, selectedDate, existingSessionsForSelectedDate, setBatchAttendanceStatus, students } = useFacultyAttendance();
   const [loadingCopy, setLoadingCopy] = useState(false);
 
   if (!selectedDate) return null;
@@ -327,7 +346,7 @@ const FollowPreviousButton = () => {
     try {
       const url = `/api/staff/faculty/attendance/status?assignment_id=${assignment.id}&date=${encodeURIComponent(
         selectedDate,
-      )}&session=${encodeURIComponent(prev)}`;
+      )}&session=${encodeURIComponent(prev)}&batch=${encodeURIComponent(selectedBatch)}`;
       const res = await fetch(url);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch previous session');
@@ -453,13 +472,17 @@ const AttendanceGrid = () => {
     bulkSubmitting,
     updatingStudentIds,
     statusLoading,
+    loading,
+    isRosterReady,
+    isBatchBlocked,
+    selectedBatch,
     verifiedStudentIds
   } = useFacultyAttendance();
 
   const [bulkModalStatus, setBulkModalStatus] = useState(null);
 
   const handleOpenBulk = (status) => {
-    if (!assignment?.is_active || !dateValidation?.isValid || bulkSubmitting || statusLoading) return;
+    if (!assignment?.is_active || !dateValidation?.isValid || bulkSubmitting || statusLoading || loading || !isRosterReady || isBatchBlocked) return;
     setBulkModalStatus(status);
   };
 
@@ -472,6 +495,14 @@ const AttendanceGrid = () => {
       // Toast notification is managed by context
     }
   };
+
+  if (loading || !isRosterReady) {
+    return (
+      <div className="w-full py-10 text-center text-sm font-medium text-slate-500 border border-slate-200 rounded-lg bg-slate-50">
+        Loading {selectedBatch === 0 ? 'Whole Class' : `Batch ${selectedBatch}`} roster…
+      </div>
+    );
+  }
 
   return (
     <div className="w-full">
@@ -493,7 +524,7 @@ const AttendanceGrid = () => {
           <button
             type="button"
             onClick={() => handleOpenBulk('PRESENT')}
-            disabled={!assignment.is_active || !dateValidation.isValid || statusLoading || bulkSubmitting}
+            disabled={!assignment.is_active || !dateValidation.isValid || statusLoading || bulkSubmitting || loading || !isRosterReady || isBatchBlocked}
             className="px-3 py-1.5 bg-green-600 text-white text-[10px] font-black rounded hover:bg-green-700 disabled:opacity-50 transition-colors uppercase cursor-pointer"
           >
             All P
@@ -501,7 +532,7 @@ const AttendanceGrid = () => {
           <button
             type="button"
             onClick={() => handleOpenBulk('ABSENT')}
-            disabled={!assignment.is_active || !dateValidation.isValid || statusLoading || bulkSubmitting}
+            disabled={!assignment.is_active || !dateValidation.isValid || statusLoading || bulkSubmitting || loading || !isRosterReady || isBatchBlocked}
             className="px-3 py-1.5 bg-red-600 text-white text-[10px] font-black rounded hover:bg-red-700 disabled:opacity-50 transition-colors uppercase cursor-pointer"
           >
             All A
@@ -601,7 +632,7 @@ const AttendanceGrid = () => {
                     <button
                       type="button"
                       onClick={() => handleOpenBulk('PRESENT')}
-                      disabled={!assignment.is_active || !dateValidation.isValid || statusLoading || bulkSubmitting}
+                      disabled={!assignment.is_active || !dateValidation.isValid || statusLoading || bulkSubmitting || loading || !isRosterReady || isBatchBlocked}
                       className="px-2 py-1 bg-green-600 text-white text-[9px] font-black rounded hover:bg-green-700 disabled:opacity-50 transition-colors uppercase cursor-pointer"
                       title="Present All (requires confirmation)"
                     >
@@ -610,7 +641,7 @@ const AttendanceGrid = () => {
                     <button
                       type="button"
                       onClick={() => handleOpenBulk('ABSENT')}
-                      disabled={!assignment.is_active || !dateValidation.isValid || statusLoading || bulkSubmitting}
+                      disabled={!assignment.is_active || !dateValidation.isValid || statusLoading || bulkSubmitting || loading || !isRosterReady || isBatchBlocked}
                       className="px-2 py-1 bg-red-600 text-white text-[9px] font-black rounded hover:bg-red-700 disabled:opacity-50 transition-colors uppercase cursor-pointer"
                       title="Absent All (requires confirmation)"
                     >
@@ -742,6 +773,7 @@ const LectureTopicInlinePanel = () => {
     assignment, 
     selectedDate, 
     selectedSession, 
+    selectedBatch,
     currentTopicCovered, 
     setCurrentTopicCovered, 
     dateValidation, 
@@ -768,6 +800,7 @@ const LectureTopicInlinePanel = () => {
           assignment_id: assignment.id,
           date: selectedDate,
           session: selectedSession,
+          batch_number: selectedBatch,
           topic_covered: currentTopicCovered.trim()
         })
       });
@@ -804,6 +837,7 @@ const LectureTopicInlinePanel = () => {
               assignmentId: assignment.id,
               date: selectedDate,
               session: selectedSession,
+              batchNumber: selectedBatch,
               initialTopic: currentTopicCovered || ''
             })}
             className="text-[11px] font-bold text-blue-700 hover:text-blue-900 underline cursor-pointer"
@@ -845,6 +879,7 @@ export default function AttendanceSheet({ onBack, mode }) {
     students, 
     selectedDate, 
     selectedSession,
+    selectedBatch,
     attendanceStatusMap,
     applyReusedAttendance,
     dayInfo, 
@@ -995,6 +1030,7 @@ export default function AttendanceSheet({ onBack, mode }) {
         assignment={assignment}
         selectedDate={selectedDate}
         selectedSession={selectedSession}
+        destinationBatch={selectedBatch}
         currentStatusMap={attendanceStatusMap}
         onAttendanceReused={applyReusedAttendance}
       />
@@ -1005,6 +1041,7 @@ export default function AttendanceSheet({ onBack, mode }) {
         assignmentId={topicModalSession?.assignmentId}
         date={topicModalSession?.date}
         session={topicModalSession?.session}
+        batchNumber={topicModalSession?.batchNumber ?? selectedBatch}
         initialTopic={topicModalSession?.initialTopic || currentTopicCovered || ''}
         onClose={() => setTopicModalSession(null)}
         onTopicSaved={(newTopic) => {

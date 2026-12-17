@@ -59,7 +59,7 @@ function SubjectCard({ asgn, onAction }) {
         </div>
 
         {/* Action row */}
-        <div className="flex items-center gap-3 pt-2.5 border-t border-gray-100">
+        <div className="flex flex-wrap items-center gap-3 pt-2.5 border-t border-gray-100">
           <button
             onClick={() => isActive && onAction(asgn, 'attendance')}
             disabled={!isActive}
@@ -75,6 +75,17 @@ function SubjectCard({ asgn, onAction }) {
           >
             Evaluation
           </button>
+          {(asgn.subject_type === 'lab' || (!asgn.subject_type && (String(asgn.subject_code || '').toUpperCase().endsWith('L') || String(asgn.subject_name || '').toLowerCase().includes('lab')))) && (
+            <>
+              <span className="text-gray-200">|</span>
+              <button
+                onClick={() => onAction(asgn, 'lab-batches')}
+                className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+              >
+                Lab Batches
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -291,6 +302,14 @@ function AcademicsContent() {
       } else {
         router.push(`/staff/faculty/evaluation/${assignment.id}`);
       }
+    } else if (mode === 'lab-batches') {
+      const params = new URLSearchParams({
+        branch: assignment.branch || '',
+        semester: String(assignment.course_semester || 1),
+        academic_year: assignment.academic_year || '',
+        subject: assignment.subject_code || ''
+      });
+      router.push(`/staff/faculty/lab-allocations?${params.toString()}`);
     }
   };
 

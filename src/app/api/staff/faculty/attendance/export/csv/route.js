@@ -7,9 +7,11 @@ import {
   attendanceSessions, 
   students as studentsTable,
   staffAccounts,
-  facultySubstitutions 
+  facultySubstitutions,
+  labBatchAllocations,
+  labBatchStudents
 } from '@/db/schema';
-import { eq, and, asc, sql, or, like } from 'drizzle-orm';
+import { eq, and, asc, desc, inArray, sql } from 'drizzle-orm';
 import { branchCodes } from '@/lib/rollNumber';
 import { buildBranchRollCondition, buildStudyYearCondition } from '@/lib/cohort-sql';
 import { formatDate } from '@/lib/date';
@@ -17,7 +19,8 @@ import logger from '@/lib/logger';
 import { z } from 'zod';
 
 const querySchema = z.object({
-  assignment_id: z.preprocess(v => Number(v), z.number().int().positive())
+  assignment_id: z.preprocess(v => Number(v), z.number().int().positive()),
+  batch: z.preprocess(v => v !== undefined && v !== null && v !== '' ? Number(v) : null, z.number().int().min(0).max(2).optional().nullable())
 });
 
 export async function GET(request) {
@@ -29,14 +32,15 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const parseResult = querySchema.safeParse({
-      assignment_id: searchParams.get('assignment_id')
+      assignment_id: searchParams.get('assignment_id'),
+      batch: searchParams.get('batch')
     });
 
     if (!parseResult.success) {
       return apiError(parseResult.error.errors?.[0]?.message || 'Invalid parameters', 400);
     }
 
-    const { assignment_id } = parseResult.data;
+    const { assignment_id, batch: batchFilter } = parseResult.data;
 
     // 1. Fetch assignment details
     const assignments = await db.select({
@@ -102,12 +106,13 @@ export async function GET(request) {
     const targetAssignmentId = canonicalRows[0]?.id || assignment_id;
 
     // 4. Query committed attendance records
-    const attendanceRecords = await db.select({
+    const attendanceRecordsRaw = await db.select({
       student_id: studentAttendance.student_id,
       roll_no: studentsTable.roll_no,
       name: studentsTable.name,
       date: sql`DATE_FORMAT(${studentAttendance.date}, '%Y-%m-%d')`,
       session: studentAttendance.session,
+      session_id: studentAttendance.session_id,
       status: studentAttendance.status
     })
     .from(studentAttendance)
@@ -115,29 +120,64 @@ export async function GET(request) {
     .where(eq(studentAttendance.assignment_id, targetAssignmentId))
     .orderBy(asc(studentAttendance.date), asc(studentAttendance.session), asc(studentsTable.roll_no));
 
-    if (attendanceRecords.length === 0) {
+    if (attendanceRecordsRaw.length === 0) {
       return apiError('No submitted attendance records found for this subject assignment.', 404);
     }
 
     // 5. Query session metadata
     const sessionRows = await db.select({
+      id: attendanceSessions.id,
       date: sql`DATE_FORMAT(${attendanceSessions.attendance_date}, '%Y-%m-%d')`,
       session: attendanceSessions.session_number,
+      batch_number: attendanceSessions.batch_number,
+      allocation_id: attendanceSessions.allocation_id,
       topic_covered: attendanceSessions.topic_covered
     })
     .from(attendanceSessions)
     .where(eq(attendanceSessions.assignment_id, targetAssignmentId));
 
-    // 6. Distinct sessions chronologically
+    const sessionById = new Map();
+    for (const s of sessionRows || []) {
+      if (s?.id != null) sessionById.set(s.id, s);
+    }
+
+    const attendanceRecordsWithBatch = attendanceRecordsRaw.map(r => {
+      const linked = r.session_id ? sessionById.get(r.session_id) : null;
+      return {
+        ...r,
+        batch_number: Number(linked?.batch_number ?? r.batch_number ?? 0) || 0,
+        allocation_id: r.allocation_id ?? linked?.allocation_id ?? null,
+      };
+    });
+
+    const attendanceRecords = (batchFilter !== null && batchFilter !== undefined)
+      ? attendanceRecordsWithBatch.filter(r => r.batch_number === batchFilter)
+      : attendanceRecordsWithBatch;
+
+    if (attendanceRecords.length === 0) {
+      return apiError('No submitted attendance records found for this subject assignment.', 404);
+    }
+
+    // 6. Distinct sessions chronologically keyed by session_id or (date, session, batch_number)
     const sessionMap = new Map();
     for (const record of attendanceRecords) {
-      const key = `${record.date}__${record.session}`;
+      const batchNum = Number(record.batch_number) || 0;
+      const key = record.session_id
+        ? `sid_${record.session_id}`
+        : `${record.date}__${record.session}__B${batchNum}`;
       if (!sessionMap.has(key)) {
-        const metadata = sessionRows.find(s => s.date === record.date && s.session === record.session);
+        const metadata = sessionRows.find(s =>
+          (record.session_id && s.id === record.session_id) ||
+          (s.date === record.date && s.session === record.session && (Number(s.batch_number) || 0) === batchNum)
+        );
+        const resolvedBatch = Number(metadata?.batch_number ?? batchNum) || 0;
         sessionMap.set(key, {
           key,
+          id: record.session_id || metadata?.id || null,
           date: record.date,
           session: record.session,
+          batch_number: resolvedBatch,
+          allocation_id: record.allocation_id ?? metadata?.allocation_id ?? null,
           displayDate: formatDate(record.date),
           topic_covered: metadata?.topic_covered || null
         });
@@ -146,7 +186,8 @@ export async function GET(request) {
 
     const sessions = Array.from(sessionMap.values()).sort((a, b) => {
       if (a.date !== b.date) return a.date.localeCompare(b.date);
-      return a.session - b.session;
+      if (a.session !== b.session) return a.session - b.session;
+      return (a.batch_number || 0) - (b.batch_number || 0);
     });
 
     const totalConducted = sessions.length;
@@ -195,30 +236,93 @@ export async function GET(request) {
       }
     }
 
-    const students = Array.from(studentMap.values()).sort((a, b) =>
+    const studentsAll = Array.from(studentMap.values()).sort((a, b) =>
       (a.roll_no || '').localeCompare(b.roll_no || '')
     );
 
-    // Matrix lookup
+    // Matrix lookup keyed strictly by student_id + session key
     const attendanceByStudentAndSession = new Map();
     for (const record of attendanceRecords) {
-      const cellKey = `${record.student_id}__${record.date}__${record.session}`;
+      const batchNum = Number(record.batch_number) || 0;
+      const sKey = record.session_id
+        ? `sid_${record.session_id}`
+        : `${record.date}__${record.session}__B${batchNum}`;
+      const cellKey = `${record.student_id}__${sKey}`;
       attendanceByStudentAndSession.set(cellKey, record.status);
     }
+
+    // Resolve batch membership maps for allocation_ids used in sessions + current published allocation fallback
+    const batchMapByAllocId = new Map();
+    let fallbackPublishedAllocId = null;
+    if (sessions.some(s => (s.batch_number || 0) > 0) && labBatchAllocations && labBatchStudents) {
+      try {
+        const pubRows = await db.select({ id: labBatchAllocations.id })
+          .from(labBatchAllocations)
+          .where(and(
+            eq(labBatchAllocations.academic_year, academic_year),
+            eq(labBatchAllocations.branch, branch),
+            eq(labBatchAllocations.semester, course_semester),
+            eq(labBatchAllocations.subject_code, subject_code),
+            eq(labBatchAllocations.status, 'PUBLISHED')
+          ))
+          .orderBy(desc(labBatchAllocations.version))
+          .limit(1);
+        fallbackPublishedAllocId = pubRows[0]?.id || null;
+
+        const allocIds = Array.from(new Set([
+          ...sessions.map(s => s.allocation_id).filter(Boolean),
+          ...(fallbackPublishedAllocId ? [fallbackPublishedAllocId] : [])
+        ]));
+        if (allocIds.length > 0) {
+          const memberRows = await db.select({
+            allocation_id: labBatchStudents.allocation_id,
+            student_id: labBatchStudents.student_id,
+            batch_number: labBatchStudents.batch_number
+          })
+          .from(labBatchStudents)
+          .where(inArray(labBatchStudents.allocation_id, allocIds));
+
+          for (const mr of memberRows || []) {
+            if (!batchMapByAllocId.has(mr.allocation_id)) {
+              batchMapByAllocId.set(mr.allocation_id, new Map());
+            }
+            batchMapByAllocId.get(mr.allocation_id).set(Number(mr.student_id), Number(mr.batch_number));
+          }
+        }
+      } catch (_bErr) {
+        // Non-fatal fallback
+      }
+    }
+
+    const isStudentEligibleForSession = (studentId, s) => {
+      const bNum = Number(s.batch_number) || 0;
+      const cellKey = `${studentId}__${s.key}`;
+      if (attendanceByStudentAndSession.has(cellKey)) return true;
+      if (bNum === 0) return true;
+      const allocMap = (s.allocation_id && batchMapByAllocId.get(s.allocation_id))
+        || (fallbackPublishedAllocId ? batchMapByAllocId.get(fallbackPublishedAllocId) : null);
+      if (allocMap && allocMap.get(Number(studentId)) === bNum) return true;
+      return false;
+    };
+
+    const students = (batchFilter !== null && batchFilter !== undefined && batchFilter > 0)
+      ? studentsAll.filter(st => sessions.some(s => isStudentEligibleForSession(st.student_id, s)))
+      : studentsAll;
 
     // 8. Build CSV output
     const csvRows = [];
 
     // Header info rows
     csvRows.push(['KU COLLEGE OF ENGINEERING & TECHNOLOGY - ATTENDANCE REGISTER'].map(escapeCSV).join(','));
-    csvRows.push([`Subject: ${assignment.subject_name} (${subject_code})`, `Branch: ${branch}`, `Semester: ${course_semester}`, `Academic Year: ${academic_year}`].map(escapeCSV).join(','));
-    csvRows.push([`Faculty: ${assignment.faculty_name || 'Course Faculty'}`, `Total Conducted Classes: ${totalConducted}`].map(escapeCSV).join(','));
+    csvRows.push([`Subject: ${assignment.subject_name} (${subject_code})`, `Branch: ${branch}`, `Semester: ${course_semester}`, `Academic Year: ${academic_year}`, ...(batchFilter ? [`Batch: Batch ${batchFilter}`] : [])].map(escapeCSV).join(','));
+    csvRows.push([`Faculty: ${assignment.faculty_name || 'Course Faculty'}`, `Total Conducted Sessions: ${totalConducted}`].map(escapeCSV).join(','));
     csvRows.push([]); // blank line
 
     // Column Headers
     const headerCols = ['S.No', 'Roll Number', 'Student Name'];
     for (const s of sessions) {
-      headerCols.push(`${s.displayDate} (S${s.session})`);
+      const batchTag = s.batch_number > 0 ? ` - B${s.batch_number}` : '';
+      headerCols.push(`${s.displayDate} (S${s.session}${batchTag})`);
     }
     headerCols.push('Total Classes', 'Total Present', 'Total Absent', 'Attendance %');
     csvRows.push(headerCols.map(escapeCSV).join(','));
@@ -230,6 +334,7 @@ export async function GET(request) {
     }
 
     students.forEach((st, idx) => {
+      let stTotalConducted = 0;
       let totalPresent = 0;
       let totalAbsent = 0;
       let totalNcc = 0;
@@ -237,7 +342,13 @@ export async function GET(request) {
       const row = [String(idx + 1), st.roll_no || '', st.name || ''];
 
       for (const s of sessions) {
-        const cellKey = `${st.student_id}__${s.date}__${s.session}`;
+        if (!isStudentEligibleForSession(st.student_id, s)) {
+          row.push('-');
+          continue;
+        }
+
+        stTotalConducted += 1;
+        const cellKey = `${st.student_id}__${s.key}`;
         const status = attendanceByStudentAndSession.get(cellKey) || 'ABSENT';
 
         if (status === 'PRESENT') {
@@ -262,8 +373,8 @@ export async function GET(request) {
 
       // Institutional Policy: Present + NCC + Medical count towards attendance
       const totalAttended = totalPresent + totalNcc + totalMedical;
-      const pct = totalConducted > 0 ? Math.round((totalAttended / totalConducted) * 100) : 0;
-      row.push(String(totalConducted), String(totalPresent), String(totalAbsent), `${pct}%`);
+      const pct = stTotalConducted > 0 ? Math.round((totalAttended / stTotalConducted) * 100) : 0;
+      row.push(String(stTotalConducted), String(totalPresent), String(totalAbsent), `${pct}%`);
       csvRows.push(row.map(escapeCSV).join(','));
     });
 

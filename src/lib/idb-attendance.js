@@ -83,9 +83,12 @@ export const savePendingAttendance = async (payload) => {
     const transaction = db.transaction([PENDING_STORE], 'readwrite');
     const store = transaction.objectStore(PENDING_STORE);
     const clientOpId = payload.client_op_id || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `op_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`);
+    const targetBatch = Number(payload.batch_number ?? 0) || 0;
 
     const recordToSave = {
       ...payload,
+      batch_number: targetBatch,
+      allocation_id: payload.allocation_id ?? null,
       client_op_id: clientOpId,
       topic_covered: typeof payload.topic_covered === 'string' ? payload.topic_covered.trim() : (payload.topic_covered || null),
       sync_status: payload.sync_status || 'PENDING',
@@ -100,7 +103,8 @@ export const savePendingAttendance = async (payload) => {
       const existing = all.find(item =>
         item.assignment_id === payload.assignment_id &&
         item.date === payload.date &&
-        item.session === payload.session
+        item.session === payload.session &&
+        (Number(item.batch_number) || 0) === targetBatch
       );
 
       if (existing) {
@@ -201,8 +205,11 @@ export const updatePendingAttendance = async (id, updates) => {
 // ATTENDANCE DRAFTS (PERSISTENCE & RECOVERY)
 // ==========================================
 
-const buildDraftKey = (facultyId, assignmentId, date, session) => {
-  return `${facultyId || 'any'}_${assignmentId}_${date}_${session}`;
+const buildDraftKey = (facultyId, assignmentId, date, session, batchNumber = 0) => {
+  const normBatch = Number(batchNumber) || 0;
+  return normBatch > 0
+    ? `${facultyId || 'any'}_${assignmentId}_${date}_${session}_b${normBatch}`
+    : `${facultyId || 'any'}_${assignmentId}_${date}_${session}`;
 };
 
 export const saveAttendanceDraft = async ({
@@ -210,6 +217,7 @@ export const saveAttendanceDraft = async ({
   assignmentId,
   date,
   session,
+  batchNumber = 0,
   topic = '',
   statusMap = {},
   dayInfo = null,
@@ -220,13 +228,15 @@ export const saveAttendanceDraft = async ({
   const db = await openDB();
   if (!db) return null;
 
-  const key = buildDraftKey(facultyId, assignmentId, date, session);
+  const normBatch = Number(batchNumber) || 0;
+  const key = buildDraftKey(facultyId, assignmentId, date, session, normBatch);
   const draftRecord = {
     id: key,
     faculty_id: facultyId,
     assignment_id: assignmentId,
     date,
     session,
+    batch_number: normBatch,
     topic: typeof topic === 'string' ? topic : '',
     status_map: statusMap,
     day_info: dayInfo,
@@ -245,12 +255,12 @@ export const saveAttendanceDraft = async ({
   });
 };
 
-export const getAttendanceDraft = async (facultyId = 'any', assignmentId, date, session) => {
+export const getAttendanceDraft = async (facultyId = 'any', assignmentId, date, session, batchNumber = 0) => {
   if (!isBrowser() || !assignmentId || !date) return null;
   const db = await openDB();
   if (!db) return null;
 
-  const key = buildDraftKey(facultyId, assignmentId, date, session);
+  const key = buildDraftKey(facultyId, assignmentId, date, session, batchNumber);
 
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([DRAFT_STORE], 'readonly');
@@ -262,7 +272,7 @@ export const getAttendanceDraft = async (facultyId = 'any', assignmentId, date, 
   });
 };
 
-export const getLatestAttendanceDraft = async (facultyId = 'any', assignmentId) => {
+export const getLatestAttendanceDraft = async (facultyId = 'any', assignmentId, batchNumber = null) => {
   if (!isBrowser() || !assignmentId) return null;
   const db = await openDB();
   if (!db) return null;
@@ -274,10 +284,12 @@ export const getLatestAttendanceDraft = async (facultyId = 'any', assignmentId) 
 
     request.onsuccess = () => {
       const all = request.result || [];
-      const matches = all.filter(d => 
-        String(d.assignment_id) === String(assignmentId) &&
-        (facultyId === 'any' || String(d.faculty_id) === String(facultyId) || d.faculty_id === 'any')
-      );
+      const matches = all.filter(d => {
+        const sameAsgn = String(d.assignment_id) === String(assignmentId);
+        const sameFac = facultyId === 'any' || String(d.faculty_id) === String(facultyId) || d.faculty_id === 'any';
+        const sameBatch = batchNumber === null || batchNumber === undefined || (Number(d.batch_number) || 0) === (Number(batchNumber) || 0);
+        return sameAsgn && sameFac && sameBatch;
+      });
 
       if (matches.length === 0) return resolve(null);
       matches.sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
@@ -287,12 +299,12 @@ export const getLatestAttendanceDraft = async (facultyId = 'any', assignmentId) 
   });
 };
 
-export const clearAttendanceDraft = async (facultyId = 'any', assignmentId, date, session) => {
+export const clearAttendanceDraft = async (facultyId = 'any', assignmentId, date, session, batchNumber = 0) => {
   if (!isBrowser() || !assignmentId || !date) return;
   const db = await openDB();
   if (!db) return;
 
-  const key = buildDraftKey(facultyId, assignmentId, date, session);
+  const key = buildDraftKey(facultyId, assignmentId, date, session, batchNumber);
 
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([DRAFT_STORE], 'readwrite');
