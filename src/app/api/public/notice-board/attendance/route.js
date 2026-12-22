@@ -17,10 +17,25 @@ const NO_CACHE_HEADERS = {
 
 const TURNSTILE_ACTION = 'notice_board_attendance';
 
+const academicYearSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-(\d{2}|\d{4})$/, 'Academic year must be formatted as YYYY-YY or YYYY-YYYY')
+  .refine((val) => {
+    const [startStr, endStr] = val.split('-');
+    const startYear = parseInt(startStr, 10);
+    const endYear = parseInt(endStr, 10);
+    if (!Number.isFinite(startYear) || !Number.isFinite(endYear)) return false;
+    if (endStr.length === 2) {
+      return (startYear + 1) % 100 === endYear;
+    }
+    return startYear + 1 === endYear;
+  }, 'Academic year end must be the year following start year');
+
 const querySchema = z.object({
   branch: z.string().trim().min(1).max(20).regex(/^[A-Za-z0-9_-]+$/).optional(),
   semester: z.coerce.number().int().min(1).max(8).optional(),
-  academic_year: z.string().trim().regex(/^\d{4}-\d{4}$/).optional(),
+  academic_year: academicYearSchema.optional(),
   search: z.string().trim().max(80).optional().default(''),
   page: z.coerce.number().int().min(1).max(500).optional().default(1),
 });
@@ -81,11 +96,14 @@ export async function GET(request) {
     });
 
     if (!parsed.success) {
+      const invalidFields = [...new Set(parsed.error.issues.map((i) => i.path.join('.')).filter(Boolean))];
+      logger.warn({ invalidFields }, '[PUBLIC_NOTICE_BOARD_INVALID_QUERY]');
       return NextResponse.json(
         {
           success: false,
           error: 'Invalid query parameters.',
           code: 'INVALID_QUERY',
+          ...(invalidFields.length > 0 ? { fields: invalidFields } : {}),
         },
         { status: 400, headers: NO_CACHE_HEADERS }
       );

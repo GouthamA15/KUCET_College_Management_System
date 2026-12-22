@@ -68,6 +68,56 @@ describe('GET /api/public/notice-board/attendance', () => {
     expect(json.code).toBe('RATE_LIMITED');
   });
 
+  it('accepts canonical YYYY-YY academic_year requests (CIVIL Sem 1, CSE Sem 1, CSE Sem 7)', async () => {
+    mockCheckRateLimit.mockResolvedValue({ success: true, remaining: 29 });
+    const urls = [
+      'http://localhost:3000/api/public/notice-board/attendance?branch=CIVIL&academic_year=2026-27&semester=1&page=1',
+      'http://localhost:3000/api/public/notice-board/attendance?branch=CSE&academic_year=2026-27&semester=1&page=1',
+      'http://localhost:3000/api/public/notice-board/attendance?branch=CSE&academic_year=2026-27&semester=7&page=1',
+      'http://localhost:3000/api/public/notice-board/attendance?branch=CSE&academic_year=2026-2027&semester=7&page=1',
+    ];
+
+    for (const url of urls) {
+      mockGetClassAttendanceBoard.mockResolvedValueOnce({
+        metadata: { branches: [{ code: 'CSE', name: 'CSE' }, { code: 'CIVIL', name: 'CIVIL' }], semesters: [] },
+        selected: { branch: 'CSE', semester: 7, academic_year: '2026-27', is_current: true },
+        students: [],
+        pagination: { page: 1, page_size: 25, total_items: 0, total_pages: 0 },
+      });
+      const res = await GET(new Request(url));
+      expect(res.status).toBe(200);
+    }
+    expect(mockGetClassAttendanceBoard).toHaveBeenCalledTimes(4);
+  });
+
+  it('returns 400 for invalid academic_year, branch, or semester', async () => {
+    mockCheckRateLimit.mockResolvedValue({ success: true, remaining: 25 });
+    const badUrls = [
+      'http://localhost:3000/api/public/notice-board/attendance?academic_year=2026-99',
+      'http://localhost:3000/api/public/notice-board/attendance?academic_year=26-27',
+      'http://localhost:3000/api/public/notice-board/attendance?academic_year=2026-2028',
+      'http://localhost:3000/api/public/notice-board/attendance?branch=CSE$DROP',
+      'http://localhost:3000/api/public/notice-board/attendance?semester=99',
+    ];
+    for (const url of badUrls) {
+      const res = await GET(new Request(url));
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.code).toBe('INVALID_QUERY');
+      expect(Array.isArray(json.fields)).toBe(true);
+    }
+  });
+
+  it('returns 500 (not 400) when the attendance service throws a database error', async () => {
+    mockCheckRateLimit.mockResolvedValue({ success: true, remaining: 25 });
+    mockGetClassAttendanceBoard.mockRejectedValueOnce(new Error('DB connection lost'));
+    const res = await GET(new Request('http://localhost:3000/api/public/notice-board/attendance?branch=CSE&academic_year=2026-27&semester=7&page=1'));
+    expect(res.status).toBe(500);
+    const json = await res.json();
+    expect(json.success).toBe(false);
+    expect(json.error).not.toContain('DB connection lost');
+  });
+
   it('returns 400 for invalid query parameters', async () => {
     mockCheckRateLimit.mockResolvedValue({ success: true, remaining: 25 });
     const req = new Request('http://localhost:3000/api/public/notice-board/attendance?semester=99');
