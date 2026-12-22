@@ -454,8 +454,9 @@ function SidebarInner({
               const Icon = Icons[iconKey] || Icons.requests;
 
               const exact = isDashboardLike({ label: displayLabel, route: item.route });
-              const selfActive = item.route && isActiveRoute({ pathname, searchParams, route: item.route, exact });
+              const selfActive = !item.disabled && item.route && isActiveRoute({ pathname, searchParams, route: item.route, exact });
               const childActive =
+                !item.disabled &&
                 Array.isArray(item.children) &&
                 item.children.some((c) => c.route && isActiveRoute({ pathname, searchParams, route: c.route, exact: false }));
               const active = !!(selfActive || childActive);
@@ -619,6 +620,42 @@ function SidebarInner({
                 );
               }
 
+              if (item.disabled) {
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className={cn(
+                      'w-full rounded-xl h-11 flex items-center gap-2 px-1.5 text-slate-400 opacity-65 cursor-not-allowed bg-transparent',
+                      'focus:outline-none'
+                    )}
+                    title={item.badge ? `${displayLabel} — ${item.badge}` : displayLabel}
+                  >
+                    <div className="shrink-0" style={{ width: 44, minWidth: 44 }}>
+                      <div className="h-10 w-10 rounded-xl flex items-center justify-center text-slate-400">
+                        <Icon size={20} />
+                      </div>
+                    </div>
+                    <div
+                      className={cn(
+                        'min-w-0 flex-1 flex flex-col items-start justify-center leading-tight overflow-hidden whitespace-nowrap',
+                        'transition-[opacity,transform] duration-200 ease-out',
+                        expanded ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-1 pointer-events-none'
+                      )}
+                    >
+                      <span className="truncate text-[13px] font-medium text-slate-400">{displayLabel}</span>
+                      {item.badge && (
+                        <span className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold tracking-wider uppercase leading-none">
+                          {item.badge}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              }
+
               if (item.route && item.route !== '#') {
                 return (
                   <Link
@@ -747,8 +784,9 @@ function SidebarInner({
             const Icon = Icons[iconKey] || Icons.requests;
 
             const exact = isDashboardLike({ label: displayLabel, route: item.route });
-            const selfActive = item.route && isActiveRoute({ pathname, searchParams, route: item.route, exact });
+            const selfActive = !item.disabled && item.route && isActiveRoute({ pathname, searchParams, route: item.route, exact });
             const childActive =
+              !item.disabled &&
               Array.isArray(item.children) &&
               item.children.some((c) => c.route && isActiveRoute({ pathname, searchParams, route: c.route, exact: false }));
             const active = !!(selfActive || childActive);
@@ -909,6 +947,33 @@ function SidebarInner({
                 >
                   {iconBlock}
                   {labelBlock}
+                </button>
+              );
+            }
+
+            if (item.disabled) {
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  className="w-full rounded-xl h-10 flex items-center gap-3 px-3 text-slate-400 opacity-65 cursor-not-allowed bg-transparent"
+                  title={item.badge ? `${displayLabel} — ${item.badge}` : displayLabel}
+                >
+                  <div className="shrink-0">
+                    <div className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400">
+                      <Icon size={16} />
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1 flex flex-col items-start justify-center leading-tight">
+                    <span className="truncate text-[13px] font-medium text-slate-400">{displayLabel}</span>
+                    {item.badge && (
+                      <span className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold tracking-wider uppercase leading-none">
+                        {item.badge}
+                      </span>
+                    )}
+                  </div>
                 </button>
               );
             }

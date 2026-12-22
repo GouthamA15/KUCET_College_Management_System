@@ -8,7 +8,7 @@ export const NAV_MENU_CONFIG = {
     { label: 'HOME', route: '/student' },
     { label: 'PROFILE', route: '/student/profile' },
     { label: 'ACADEMICS', route: '/student/academics' },
-    { label: 'EXAMINATIONS', route: '/student/examinations' },
+    { label: 'EXAMINATIONS', route: '/student/examinations', disabled: true, badge: 'COMING SOON' },
     { label: 'FEES', route: '/student/finances' },
     { label: 'TIME TABLE', route: '/student/timetable' },
     { label: 'MY EVENT', route: '/events' },

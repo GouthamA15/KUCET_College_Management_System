@@ -147,6 +147,7 @@ export default function Navbar({ activePanel, setActivePanel, role, studentProfi
   };
 
   const handleMobileNavigate = (item) => {
+    if (item?.disabled) return;
     // Close menu first, then navigate or perform action
     setMobileMenuOpen(false);
     if (item.action === 'logout') {
@@ -233,6 +234,25 @@ export default function Navbar({ activePanel, setActivePanel, role, studentProfi
                       <button key={idx} onClick={() => performAction(item.action)} className="text-white px-3 py-2 text-sm tracking-wide uppercase relative group cursor-pointer">
                         {item.label}
                         <span className="absolute bottom-0 left-0 h-0.5 bg-white transition-all duration-300 ease-in-out w-0 group-hover:w-full"></span>
+                      </button>
+                    );
+                  }
+                  if (item.disabled) {
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        className="text-white/55 px-3 py-1.5 text-sm tracking-wide uppercase flex flex-col items-start leading-tight cursor-not-allowed select-none"
+                        title={item.badge ? `${item.label} — ${item.badge}` : item.label}
+                      >
+                        <span>{item.label}</span>
+                        {item.badge && (
+                          <span className="mt-0.5 text-[9px] font-bold tracking-wider text-amber-300 leading-none">
+                            {item.badge}
+                          </span>
+                        )}
                       </button>
                     );
                   }
@@ -333,6 +353,20 @@ export default function Navbar({ activePanel, setActivePanel, role, studentProfi
                         <svg className={`w-4 h-4 ml-2 transform transition-transform duration-200 ease-in-out ${expanded ? 'rotate-90' : 'rotate-0'}`} viewBox="0 0 20 20" fill="none" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 4l8 6-8 6" />
                         </svg>
+                      </button>
+                    ) : item.disabled ? (
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        className="w-full text-left px-3 py-3 text-white/55 text-sm flex flex-col items-start leading-tight cursor-not-allowed select-none"
+                      >
+                        <span>{item.label}</span>
+                        {item.badge && (
+                          <span className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-300/20 text-amber-200 text-[9px] font-bold tracking-wider uppercase leading-none">
+                            {item.badge}
+                          </span>
+                        )}
                       </button>
                     ) : (
                       <button
