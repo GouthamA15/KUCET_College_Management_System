@@ -193,19 +193,19 @@ export default function NoticeBoardClient() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Header */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div>
-            <h1 className="text-2xl font-bold text-[#0b3578]">Public Notice Board</h1>
-            <p className="text-sm text-slate-600 mt-1">
+            <h1 className="text-xl sm:text-2xl font-bold text-[#0b3578] tracking-tight">Public Notice Board</h1>
+            <p className="text-sm text-slate-600 mt-0.5">
               Official campus notices and finalized attendance summaries. No login required.
             </p>
           </div>
           {selectedMeta?.academic_year && selectedMeta?.semester && (
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-[#0b3578] border border-blue-200 self-start sm:self-auto">
-              <Clock className="w-3.5 h-3.5" />
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-[#0b3578] border border-blue-200 self-start sm:self-auto whitespace-nowrap">
+              <Clock className="w-3.5 h-3.5 shrink-0" />
               {selectedMeta.is_current ? 'Current: ' : 'Historical: '}
               Sem {selectedMeta.semester} ({selectedMeta.academic_year})
             </div>
@@ -213,23 +213,24 @@ export default function NoticeBoardClient() {
         </div>
 
         {/* Category Tabs */}
-        <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4" role="tablist" aria-label="Notice Board Categories">
+        <div className="mt-3.5 flex flex-wrap gap-2 border-t border-slate-100 pt-3.5" role="tablist" aria-label="Notice Board Categories">
           {NOTICE_CATEGORIES.map((cat) => {
             const Icon = cat.icon;
             const isActive = activeCategory === cat.id;
             return (
               <button
                 key={cat.id}
+                type="button"
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveCategory(cat.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b3578] focus-visible:ring-offset-1 ${
                   isActive
                     ? 'bg-[#0b3578] text-white shadow-sm'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-4 h-4 shrink-0" />
                 {cat.label}
               </button>
             );
@@ -239,18 +240,18 @@ export default function NoticeBoardClient() {
 
       {/* Controls: Branch, Semester (current first, historical darker at bottom), Search — NO sections */}
       {activeCategory === 'attendance' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
             {/* Branch Selection */}
-            <div>
-              <label htmlFor="nb-branch" className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+            <div className="md:col-span-4">
+              <label htmlFor="nb-branch" className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
                 Branch
               </label>
               <select
                 id="nb-branch"
                 value={selectedBranch}
                 onChange={(e) => handleBranchChange(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b3578]"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b3578] focus:border-[#0b3578]"
               >
                 {branches.length === 0 && <option value="">Loading branches...</option>}
                 {branches.map((b) => (
@@ -262,31 +263,31 @@ export default function NoticeBoardClient() {
             </div>
 
             {/* Search by Name or Roll Number */}
-            <div className="md:col-span-2">
-              <label htmlFor="nb-search" className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+            <div className="md:col-span-8">
+              <label htmlFor="nb-search" className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
                 Search Student
               </label>
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="nb-search"
                   type="text"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search by full name or roll number..."
-                  className="w-full pl-9 pr-4 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b3578]"
+                  className="w-full h-10 pl-9 pr-4 rounded-lg border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0b3578] focus:border-[#0b3578]"
                 />
               </div>
             </div>
           </div>
 
           {/* Semester Selection UI: Current Semesters prominent on top, Previous/Historical darker at bottom */}
-          <div className="space-y-3 pt-2 border-t border-slate-100">
+          <div className="space-y-3 pt-3 border-t border-slate-100">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-600 mb-2">
                 Current Semester
               </p>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Current Semesters">
                 {currentSemesters.length === 0 ? (
                   <span className="text-xs text-slate-500 italic">No active semester configured.</span>
                 ) : (
@@ -297,11 +298,12 @@ export default function NoticeBoardClient() {
                       <button
                         key={key}
                         type="button"
+                        aria-pressed={isSelected}
                         onClick={() => handleSemesterChange(key)}
-                        className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b3578] focus-visible:ring-offset-1 ${
                           isSelected
                             ? 'bg-[#0b3578] text-white border-[#0b3578] shadow-sm'
-                            : 'bg-white text-slate-800 border-slate-300 hover:border-[#0b3578] hover:text-[#0b3578]'
+                            : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-blue-50 hover:border-[#0b3578] hover:text-[#0b3578]'
                         }`}
                       >
                         Sem {s.semester} ({s.academic_year})
@@ -313,11 +315,11 @@ export default function NoticeBoardClient() {
             </div>
 
             {previousSemesters.length > 0 && (
-              <div className="rounded-lg bg-slate-200/80 border border-slate-300 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 mb-2">
+              <div className="rounded-lg bg-slate-200/80 border border-slate-300 p-2.5 sm:p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-700 mb-1.5">
                   Previous Semesters (Historical Archive)
                 </p>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Previous Semesters">
                   {previousSemesters.map((s) => {
                     const key = `${s.academic_year}__${s.semester}`;
                     const isSelected = selectedSemesterKey === key;
@@ -325,11 +327,12 @@ export default function NoticeBoardClient() {
                       <button
                         key={key}
                         type="button"
+                        aria-pressed={isSelected}
                         onClick={() => handleSemesterChange(key)}
-                        className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-1 ${
                           isSelected
-                            ? 'bg-slate-800 text-white border-slate-900 shadow-sm'
-                            : 'bg-slate-700/90 text-slate-200 border-slate-600 hover:bg-slate-800'
+                            ? 'bg-slate-900 text-white border-slate-950 shadow-sm ring-1 ring-white/30'
+                            : 'bg-slate-700 text-slate-100 border-slate-600 hover:bg-slate-800'
                         }`}
                       >
                         Sem {s.semester} ({s.academic_year})
@@ -422,27 +425,27 @@ export default function NoticeBoardClient() {
                   </div>
 
                   {/* Desktop Table */}
-                  <div className="hidden md:block overflow-x-auto">
-                    <table className="w-full text-sm border-collapse">
-                      <thead>
-                        <tr className="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
-                          <th className="py-3 px-4 text-left" rowSpan={2}>Roll No</th>
-                          <th className="py-3 px-4 text-left" rowSpan={2}>Student Name</th>
-                          <th className="py-2 px-3 text-center border-l border-slate-200" colSpan={3}>Theory</th>
-                          <th className="py-2 px-3 text-center border-l border-slate-200" colSpan={3}>Lab</th>
-                          <th className="py-2 px-3 text-center border-l border-slate-200" colSpan={3}>Overall</th>
-                          <th className="py-3 px-3 text-center border-l border-slate-200" rowSpan={2}>Status</th>
+                  <div className="hidden md:block overflow-x-auto max-w-full">
+                    <table className="w-full min-w-[820px] text-sm border-collapse tabular-nums">
+                      <thead className="sticky top-0 z-10 shadow-xs">
+                        <tr className="bg-slate-100 text-slate-700 text-xs font-semibold uppercase tracking-wider border-b border-slate-200">
+                          <th scope="col" className="py-2.5 px-4 text-left whitespace-nowrap" rowSpan={2}>Roll No</th>
+                          <th scope="col" className="py-2.5 px-4 text-left min-w-[180px]" rowSpan={2}>Student Name</th>
+                          <th scope="colgroup" className="py-2 px-3 text-center border-l border-slate-200 bg-blue-50/70 text-[#0b3578]" colSpan={3}>Theory</th>
+                          <th scope="colgroup" className="py-2 px-3 text-center border-l border-slate-200 bg-indigo-50/70 text-indigo-900" colSpan={3}>Lab</th>
+                          <th scope="colgroup" className="py-2 px-3 text-center border-l border-slate-200 bg-emerald-50/70 text-emerald-900" colSpan={3}>Overall</th>
+                          <th scope="col" className="py-2.5 px-3 text-center border-l border-slate-200 whitespace-nowrap" rowSpan={2}>Status</th>
                         </tr>
-                        <tr className="bg-slate-50 text-slate-500 text-[11px] uppercase border-b border-slate-200">
-                          <th className="py-2 px-2 text-center border-l border-slate-200">Cond.</th>
-                          <th className="py-2 px-2 text-center">Att.</th>
-                          <th className="py-2 px-2 text-center">%</th>
-                          <th className="py-2 px-2 text-center border-l border-slate-200">Cond.</th>
-                          <th className="py-2 px-2 text-center">Att.</th>
-                          <th className="py-2 px-2 text-center">%</th>
-                          <th className="py-2 px-2 text-center border-l border-slate-200">Att./Cond.</th>
-                          <th className="py-2 px-2 text-center">%</th>
-                          <th className="py-2 px-2 text-center">Total Absent</th>
+                        <tr className="bg-slate-50 text-slate-600 text-[11px] font-semibold uppercase border-b border-slate-300">
+                          <th scope="col" className="py-2 px-2.5 text-center border-l border-slate-200 bg-blue-50/40 whitespace-nowrap">Cond.</th>
+                          <th scope="col" className="py-2 px-2.5 text-center bg-blue-50/40 whitespace-nowrap">Att.</th>
+                          <th scope="col" className="py-2 px-2.5 text-center bg-blue-50/40 whitespace-nowrap">%</th>
+                          <th scope="col" className="py-2 px-2.5 text-center border-l border-slate-200 bg-indigo-50/40 whitespace-nowrap">Cond.</th>
+                          <th scope="col" className="py-2 px-2.5 text-center bg-indigo-50/40 whitespace-nowrap">Att.</th>
+                          <th scope="col" className="py-2 px-2.5 text-center bg-indigo-50/40 whitespace-nowrap">%</th>
+                          <th scope="col" className="py-2 px-2.5 text-center border-l border-slate-200 bg-emerald-50/40 whitespace-nowrap">Att./Cond.</th>
+                          <th scope="col" className="py-2 px-2.5 text-center bg-emerald-50/40 whitespace-nowrap">%</th>
+                          <th scope="col" className="py-2 px-2.5 text-center bg-emerald-50/40 whitespace-nowrap">Total Absent</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">

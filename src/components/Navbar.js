@@ -10,7 +10,7 @@ import { NAV_MENU_CONFIG, filterDynamicMenuItems } from '@/lib/menu-config';
 import { logoutByRole } from '@/lib/logout';
 import { useEventsStatus } from '@/hooks/useEventsStatus';
 
-export default function Navbar({ activePanel, setActivePanel, role, studentProfileMode = false, onLogout, _staffMinimal = false, _activeTab, _setActiveTab, _isSubPage = false, sticky = true, minimalNav = false, brandLabel = 'LOGIN PORTAL' }) {
+export default function Navbar({ activePanel, setActivePanel, role, studentProfileMode = false, onLogout, _staffMinimal = false, _activeTab, _setActiveTab, _isSubPage = false, sticky = true, stickyTop = null, minimalNav = false, brandLabel = 'LOGIN PORTAL' }) {
   const router = useRouter();
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -172,7 +172,7 @@ export default function Navbar({ activePanel, setActivePanel, role, studentProfi
 
   return (
     <>
-      <nav className={`bg-[#0b3578] shadow-lg ${sticky ? 'sticky z-50' : 'relative z-20'} pt-[env(safe-area-inset-top)]`} style={sticky ? { top: 'var(--site-header-height, 72px)' } : undefined}>
+      <nav className={`bg-[#0b3578] shadow-lg ${sticky ? 'sticky z-40' : 'relative z-20'} pt-[env(safe-area-inset-top)]`} style={sticky ? { top: stickyTop ?? 'var(--site-header-height, 72px)' } : undefined}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className={`flex items-center h-11 lg:h-12 ${minimalNav ? 'justify-start' : 'justify-between'}`}>
             <div className={`flex items-center gap-4 ${minimalNav ? 'pl-2 sm:pl-4' : 'shrink-0'}`}>
