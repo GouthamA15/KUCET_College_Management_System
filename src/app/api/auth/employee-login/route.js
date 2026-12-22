@@ -77,12 +77,26 @@ export async function POST(request) {
 
     if (staffRows.length > 0) {
       const staff = staffRows[0];
+
+      // Check account status and presence of password_hash BEFORE bcrypt.compare
+      // so PENDING_ACTIVATION accounts (or legacy rows with NULL password_hash) never throw HTTP 500.
+      if (staff.account_status !== 'ACTIVE') {
+        return apiError(
+          staff.account_status === 'PENDING_ACTIVATION'
+            ? 'Your account is pending activation. Please check your email for your login credentials or contact the administrator.'
+            : 'Your account is not active. Please contact the administrator.',
+          403
+        );
+      }
+
+      if (!staff.password_hash) {
+        logger.warn({ staffId: staff.id }, '[Employee Login] Active account missing password_hash');
+        return apiError('Invalid credentials', 401);
+      }
+
       const passwordMatch = await bcrypt.compare(password, staff.password_hash);
 
       if (passwordMatch) {
-        if (staff.account_status !== 'ACTIVE') {
-          return apiError('Your account is not active. Please contact the administrator.', 403);
-        }
 
         // Fetch Roles (all assigned roles to preserve supervisor/principal status)
         const roleRecordsQuery = db.select({ role_code: staffRoles.role_code })
@@ -179,7 +193,7 @@ export async function POST(request) {
           success: true,
           message: 'Login successful',
           role: resolvedRole,
-          mustChangePassword: !!staff.must_change_password
+          mustChangePassword: false
         });
         deleteCookie(response, 'admin_auth');
         deleteCookie(response, 'student_auth');

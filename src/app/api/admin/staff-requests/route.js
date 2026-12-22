@@ -1,5 +1,5 @@
 import { db } from '@/db';
-import { staffRegistrationRequests } from '@/db/schema';
+import { staffRegistrationRequests, staffOnboardingEmailJobs } from '@/db/schema';
 import { desc, eq } from 'drizzle-orm';
 import { wrapHandler } from '@/lib/api-utils';
 import logger from '@/lib/logger';
@@ -28,7 +28,7 @@ export const GET = wrapHandler({
           processed_by_admin_id: staffRegistrationRequests.processed_by_admin_id,
           created_at: staffRegistrationRequests.created_at,
           updated_at: staffRegistrationRequests.updated_at,
-          account_status: staffAccounts.account_status
+          account_status: staffAccounts.account_status,
         })
         .from(staffRegistrationRequests)
         .leftJoin(staffAccounts, eq(staffRegistrationRequests.email, staffAccounts.email))
@@ -36,6 +36,34 @@ export const GET = wrapHandler({
     } catch (e) {
       logger.error({ err: e }, '[STAFF_REQUESTS] Error querying registration requests');
       throw e;
+    }
+
+    // Attach latest email delivery status WITHOUT ever selecting encrypted_password
+    const latestJobByRequest = new Map();
+    try {
+      const jobs = await db
+        .select({
+          id: staffOnboardingEmailJobs.id,
+          registration_request_id: staffOnboardingEmailJobs.registration_request_id,
+          job_type: staffOnboardingEmailJobs.job_type,
+          status: staffOnboardingEmailJobs.status,
+          attempt_count: staffOnboardingEmailJobs.attempt_count,
+          max_attempts: staffOnboardingEmailJobs.max_attempts,
+          next_retry_at: staffOnboardingEmailJobs.next_retry_at,
+          last_error: staffOnboardingEmailJobs.last_error,
+          sent_at: staffOnboardingEmailJobs.sent_at,
+          created_at: staffOnboardingEmailJobs.created_at,
+        })
+        .from(staffOnboardingEmailJobs)
+        .orderBy(desc(staffOnboardingEmailJobs.created_at));
+
+      for (const job of jobs || []) {
+        if (!latestJobByRequest.has(job.registration_request_id)) {
+          latestJobByRequest.set(job.registration_request_id, job);
+        }
+      }
+    } catch (jobErr) {
+      logger.warn({ err: jobErr?.message }, '[STAFF_REQUESTS] Could not load email delivery statuses (migration 0042 pending?)');
     }
 
     const deptMap = {};
@@ -57,7 +85,7 @@ export const GET = wrapHandler({
       if (typeof affils === 'string') {
         try { affils = JSON.parse(affils); } catch { affils = []; }
       }
-      
+
       if (Array.isArray(affils)) {
         affils = affils.map(a => {
           if (!a || typeof a !== 'object') return a;
@@ -65,18 +93,26 @@ export const GET = wrapHandler({
             department_code: a.department_code,
             department_name: deptMap[a.department_code] || a.department_code,
             program_codes: a.program_codes || [],
-            program_names: (a.program_codes || []).map(pc => progMap[pc] || pc)
+            program_names: (a.program_codes || []).map(pc => progMap[pc] || pc),
           };
         });
       }
 
+      const job = latestJobByRequest.get(req.id) || null;
+
       return {
         ...req,
-        academic_affiliations: affils
+        academic_affiliations: affils,
+        delivery_status: job?.status || null,
+        delivery_job_type: job?.job_type || null,
+        delivery_attempts: job?.attempt_count ?? null,
+        delivery_max_attempts: job?.max_attempts ?? null,
+        delivery_next_retry_at: job?.next_retry_at || null,
+        delivery_last_error: job?.last_error || null,
+        delivery_sent_at: job?.sent_at || null,
       };
     });
 
     return { success: true, requests: processedRequests };
-  }
+  },
 });
-

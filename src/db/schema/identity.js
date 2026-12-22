@@ -153,6 +153,7 @@ export const staffAccounts = mysqlTable('staff_accounts', {
   address: text('address'),
   last_login_at: timestamp('last_login_at'),
   last_login_ip: varchar('last_login_ip', { length: 64 }),
+  password_changed_at: timestamp('password_changed_at'),
   account_status: mysqlEnum('account_status', ['PENDING_ACTIVATION', 'ACTIVE', 'SUSPENDED', 'DISABLED']).default('PENDING_ACTIVATION').notNull(),
   created_at: timestamp('created_at').defaultNow(),
   updated_at: timestamp('updated_at').onUpdateNow(),
@@ -201,6 +202,32 @@ export const staffAccountActivationTokens = mysqlTable('staff_account_activation
 }, (table) => ({
   tokenHashIdx: uniqueIndex('idx_staff_activation_token').on(table.token_hash),
   staffIdIdx: index('idx_staff_activation_staff').on(table.staff_account_id),
+}));
+
+export const staffOnboardingEmailJobs = mysqlTable('staff_onboarding_email_jobs', {
+  id: int('id').autoincrement().primaryKey().notNull(),
+  registration_request_id: int('registration_request_id').notNull(),
+  staff_account_id: int('staff_account_id'),
+  job_type: mysqlEnum('job_type', ['APPROVAL_CREDENTIALS', 'REJECTION_NOTICE']).notNull(),
+  recipient_email: varchar('recipient_email', { length: 255 }).notNull(),
+  recipient_name: varchar('recipient_name', { length: 255 }).notNull(),
+  employee_id: varchar('employee_id', { length: 255 }),
+  assigned_role: varchar('assigned_role', { length: 50 }),
+  rejection_reason: text('rejection_reason'),
+  encrypted_password: text('encrypted_password'), // AES-256-GCM; MUST be wiped (NULL) immediately on SENT or EXHAUSTED
+  status: mysqlEnum('status', ['PENDING', 'PROCESSING', 'SENT', 'FAILED', 'EXHAUSTED']).default('PENDING').notNull(),
+  attempt_count: int('attempt_count').default(0).notNull(),
+  max_attempts: int('max_attempts').default(5).notNull(),
+  next_retry_at: timestamp('next_retry_at'),
+  last_error: varchar('last_error', { length: 500 }),
+  message_id: varchar('message_id', { length: 255 }),
+  sent_at: timestamp('sent_at'),
+  created_at: timestamp('created_at').defaultNow(),
+  updated_at: timestamp('updated_at').onUpdateNow(),
+}, (table) => ({
+  reqIdx: index('idx_soej_request').on(table.registration_request_id),
+  staffIdx: index('idx_soej_staff').on(table.staff_account_id),
+  statusRetryIdx: index('idx_soej_status_retry').on(table.status, table.next_retry_at),
 }));
 
 export const studentInactivityLogs = mysqlTable('student_inactivity_logs', {

@@ -41,9 +41,10 @@ export function buildCspHeader({
 
   return `
     default-src 'self';
-    script-src 'self'${nonceDirective}${scriptSrcEval} https://static.cloudflareinsights.com;
+    script-src 'self'${nonceDirective}${scriptSrcEval} https://static.cloudflareinsights.com https://challenges.cloudflare.com;
     worker-src 'self' blob:;
-    child-src 'self' blob:;
+    child-src 'self' blob: https://challenges.cloudflare.com;
+    frame-src 'self' https://challenges.cloudflare.com;
     style-src 'self' 'unsafe-inline';
     img-src 'self' blob: data: res.cloudinary.com *.cloudinary.com *.s3.amazonaws.com *.r2.dev *.tailf6b4a7.ts.net *.onrender.com *.trycloudflare.com${dynamicImgHost};
     font-src 'self' data:;
@@ -51,6 +52,6 @@ export function buildCspHeader({
     base-uri 'self';
     form-action 'self';
     frame-ancestors 'none';
-    connect-src 'self' https://cloudflareinsights.com res.cloudinary.com *.cloudinary.com *.s3.amazonaws.com *.r2.dev *.sentry.io *.supabase.co wss://*.supabase.co login.kucet.ac.in *.kucet.ac.in wss://*.kucet.ac.in *.tailf6b4a7.ts.net wss://*.tailf6b4a7.ts.net *.onrender.com wss://*.onrender.com *.trycloudflare.com wss://*.trycloudflare.com${dynamicOrigin}${devConnectSrc};
+    connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com res.cloudinary.com *.cloudinary.com *.s3.amazonaws.com *.r2.dev *.sentry.io *.supabase.co wss://*.supabase.co login.kucet.ac.in *.kucet.ac.in wss://*.kucet.ac.in *.tailf6b4a7.ts.net wss://*.tailf6b4a7.ts.net *.onrender.com wss://*.onrender.com *.trycloudflare.com wss://*.trycloudflare.com${dynamicOrigin}${devConnectSrc};
   `.replace(/\s{2,}/g, ' ').trim();
 }

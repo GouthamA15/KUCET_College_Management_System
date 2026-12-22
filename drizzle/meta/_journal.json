@@ -295,6 +295,13 @@
             "when": 1791900000000,
             "tag": "0041_lateral_entry_examinations_and_progression",
             "breakpoints": true
+        },
+        {
+            "idx": 42,
+            "version": "5",
+            "when": 1792000000000,
+            "tag": "0042_staff_onboarding_email_jobs",
+            "breakpoints": true
         }
     ]
 }

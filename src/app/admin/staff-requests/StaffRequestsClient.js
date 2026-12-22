@@ -177,19 +177,26 @@ export default function StaffRequestsClient() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to approve');
         
+        const newAccountStatus = data.accountStatus || (data.emailSent ? 'ACTIVE' : 'PENDING_ACTIVATION');
         setRequests((prev) =>
           prev.map((r) =>
             r.id === selectedRequest.id
               ? {
                   ...r,
                   status: 'APPROVED',
-                  account_status: 'PENDING_ACTIVATION',
+                  account_status: newAccountStatus,
+                  delivery_status: data.deliveryStatus || (data.emailSent ? 'SENT' : 'FAILED'),
+                  delivery_next_retry_at: data.nextRetryAt || null,
                   processed_at: new Date().toISOString()
                 }
               : r
           )
         );
-        toast.success('Staff account created and activation email sent!', { id: toastId });
+        if (data.emailSent) {
+          toast.success(data.message || 'Initial password email delivered and account activated!', { id: toastId });
+        } else {
+          toast.error(data.message || 'Approved, but email delivery failed. Account remains inactive; retry scheduled.', { id: toastId, duration: 6000 });
+        }
       } else if (activeTab === 'hod') {
         const res = await fetch(`/api/admin/hod-requests/${selectedRequest.id}`, {
           method: 'PATCH',
@@ -266,12 +273,18 @@ export default function StaffRequestsClient() {
                   ...r,
                   status: 'REJECTED',
                   rejection_reason: rejectionReason,
+                  delivery_status: data.deliveryStatus || (data.emailSent ? 'SENT' : 'FAILED'),
+                  delivery_next_retry_at: data.nextRetryAt || null,
                   processed_at: new Date().toISOString()
                 }
               : r
           )
         );
-        toast.success('Request rejected.', { id: toastId });
+        if (data.emailSent) {
+          toast.success(data.message || 'Request rejected and notification email sent.', { id: toastId });
+        } else {
+          toast.error(data.message || 'Request rejected, but rejection email failed. Retry scheduled.', { id: toastId, duration: 6000 });
+        }
       } else if (activeTab === 'hod') {
         const res = await fetch(`/api/admin/hod-requests/${selectedRequest.id}`, {
           method: 'PATCH',
@@ -331,14 +344,42 @@ export default function StaffRequestsClient() {
   const handleResendActivation = async () => {
     if (!selectedRequest) return;
     setProcessing(true);
-    const toastId = toast.loading('Resending activation email...');
+    const toastId = toast.loading('Retrying email delivery...');
     try {
       const res = await fetch(`/api/admin/staff-requests/${selectedRequest.id}/resend-activation`, {
         method: 'POST',
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to resend');
-      toast.success('Activation email resent!', { id: toastId });
+      if (!res.ok) throw new Error(data.error || 'Failed to retry email delivery');
+      if (data.emailSent) {
+        setRequests((prev) =>
+          prev.map((r) =>
+            r.id === selectedRequest.id
+              ? {
+                  ...r,
+                  account_status: data.accountStatus || r.account_status,
+                  delivery_status: 'SENT',
+                  delivery_last_error: null,
+                  delivery_next_retry_at: null,
+                }
+              : r
+          )
+        );
+        toast.success(data.message || 'Email delivered successfully!', { id: toastId });
+      } else {
+        setRequests((prev) =>
+          prev.map((r) =>
+            r.id === selectedRequest.id
+              ? {
+                  ...r,
+                  delivery_status: data.deliveryStatus || 'FAILED',
+                  delivery_next_retry_at: data.nextRetryAt || null,
+                }
+              : r
+          )
+        );
+        toast.error(data.message || 'Email delivery failed again. Retry scheduled.', { id: toastId, duration: 6000 });
+      }
       setSelectedRequest(null);
     } catch (err) {
       toast.error(err.message, { id: toastId });
@@ -586,6 +627,15 @@ export default function StaffRequestsClient() {
                             {req.account_status.replace('_', ' ')}
                           </span>
                         )}
+                        {activeTab === 'registration' && req.delivery_status && req.delivery_status !== 'SENT' && (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            req.delivery_status === 'EXHAUSTED' ? 'bg-rose-100 text-rose-800' :
+                            req.delivery_status === 'FAILED' ? 'bg-orange-100 text-orange-800' :
+                            'bg-amber-100 text-amber-800'
+                          }`}>
+                            EMAIL: {req.delivery_status}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500">
@@ -808,14 +858,14 @@ export default function StaffRequestsClient() {
                     </>
                   ) : (
                     <>
-                      {selectedRequest.status === 'APPROVED' && selectedRequest.account_status === 'PENDING_ACTIVATION' && (
+                      {activeTab === 'registration' && ((selectedRequest.status === 'APPROVED' && selectedRequest.account_status === 'PENDING_ACTIVATION') || (selectedRequest.status === 'REJECTED' && selectedRequest.delivery_status && selectedRequest.delivery_status !== 'SENT')) && (
                         <button
                           type="button"
                           onClick={handleResendActivation}
                           disabled={processing}
                           className="w-full inline-flex justify-center rounded-md border border-slate-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-[#0b3578] hover:bg-slate-50 focus:outline-none sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm disabled:opacity-50 cursor-pointer"
                         >
-                          Resend Activation
+                          {selectedRequest.status === 'REJECTED' ? 'Retry Rejection Email' : 'Retry Credentials Email'}
                         </button>
                       )}
                       <button
@@ -838,7 +888,7 @@ export default function StaffRequestsClient() {
                       <h3 className="text-sm font-medium text-green-800">Confirm Approval</h3>
                       <div className="mt-2 text-sm text-green-700">
                         {activeTab === 'registration' ? (
-                          <p>This will automatically generate a unique Employee ID, create the staff account, assign the requested role (<span className="font-semibold text-green-900">{selectedRequest?.requested_role}</span>), and send an activation email.</p>
+                          <p>This will automatically generate a unique Employee ID and a cryptographically secure initial password, create the staff account (<span className="font-semibold text-green-900">{selectedRequest?.requested_role}</span>), and email the login credentials. The account becomes ACTIVE only after email delivery succeeds.</p>
                         ) : activeTab === 'hod' ? (
                           <p>This will grant HOD access for this department and academic year. The staff member will immediately receive HOD privileges in the system.</p>
                         ) : (
