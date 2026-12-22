@@ -264,14 +264,19 @@ export function wrapHandler(optionsOrHandler, maybeHandler) {
           displayError = 'Failed to connect to the database.';
         }
 
+        const redactQueryParams = (val) =>
+          typeof val === 'string' ? val.replace(/\nparams:[\s\S]*?(?=\n\s*at |\n?$)/g, '\nparams: [REDACTED]') : val;
+
         logger.error({ 
           method, 
           url, 
           duration, 
           ip, 
-          err: error.message, 
-          cause: error.cause ? (error.cause.message || error.cause) : undefined,
-          stack: error.stack 
+          code: error.code || error.cause?.code,
+          errno: error.errno || error.cause?.errno,
+          err: redactQueryParams(error.message), 
+          cause: error.cause ? redactQueryParams(error.cause.message || error.cause) : undefined,
+          stack: redactQueryParams(error.stack) 
         }, '[API_CRASH]');
         return apiError(displayError || 'An internal server error occurred', 500);
       }
