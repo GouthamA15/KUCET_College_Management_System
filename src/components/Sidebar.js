@@ -196,13 +196,13 @@ function buildMenuItems({ effectiveRole, studentData, staffData, hasActiveEvents
     });
   }
 
-  // Add Internship Coordinator Dashboard dynamically
-  if ((effectiveRole === 'faculty' || effectiveRole === 'staff') && staffData?.is_internship_coordinator) {
+  // Add Internship Coordinator Dashboard dynamically (single canonical route per Q6)
+  if ((effectiveRole === 'faculty' || effectiveRole === 'staff') && (staffData?.is_internship_coordinator || staffData?.is_principal)) {
     const academicsIdx = enhancedMenu.findIndex(i => i.label === 'ACADEMICS');
     let insertIdx = academicsIdx > -1 ? academicsIdx + 1 : enhancedMenu.length;
     enhancedMenu.splice(insertIdx, 0, {
       label: 'INTERNSHIP COORDINATION',
-      route: '/staff/internship/dashboard'
+      route: '/staff/internship/dashboard',
     });
   }
 

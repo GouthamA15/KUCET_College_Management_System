@@ -81,13 +81,13 @@ export default function Navbar({ activePanel, setActivePanel, role, studentProfi
     });
   }
 
-  // Inject Internship Coordinator navigation if designated
-  if ((effectiveRole === 'faculty' || effectiveRole === 'staff') && staffData?.is_internship_coordinator) {
+  // Inject Internship Coordinator navigation if designated or Principal (single canonical route per Q6)
+  if ((effectiveRole === 'faculty' || effectiveRole === 'staff') && (staffData?.is_internship_coordinator || staffData?.is_principal)) {
     const academicsIdx = menuItemsRaw.findIndex(i => i.label === 'ACADEMICS');
     let insertIdx = academicsIdx > -1 ? academicsIdx + 1 : menuItemsRaw.length;
     menuItemsRaw.splice(insertIdx, 0, {
       label: 'INTERNSHIP COORDINATION',
-      route: '/staff/internship/dashboard'
+      route: '/staff/internship/dashboard',
     });
   }
 

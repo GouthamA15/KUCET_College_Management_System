@@ -488,6 +488,41 @@ export async function getAuthUser(role = null) {
         } else {
           return null;
         }
+      } else if (expectedRole === 'internship_coordinator_read') {
+        if (actualRole === 'admin') {
+          payload.is_internship_coordinator = true;
+        } else if (actualRole === 'faculty') {
+          try {
+            const { CoordinatorAssignmentService } = await import('@/services/identity/CoordinatorAssignmentService');
+            const activeCoord = await CoordinatorAssignmentService.getActiveCoordinatorForStaff(payload.id, 'INTERNSHIP');
+            if (activeCoord) {
+              payload.is_internship_coordinator = true;
+              payload.internship_coordinator_assignment = activeCoord;
+              payload.is_internship_read_only = false;
+            } else {
+              // Check Principal read-only access
+              let hasPrincipalRole = false;
+              if (db?.select) {
+                const { staffAccountRoles, staffRoles } = await import('@/db/schema');
+                const roles = await db.select({ role_code: staffRoles.role_code })
+                  .from(staffAccountRoles)
+                  .innerJoin(staffRoles, eq(staffAccountRoles.role_id, staffRoles.id))
+                  .where(eq(staffAccountRoles.staff_account_id, payload.id));
+                hasPrincipalRole = Array.isArray(roles) && roles.some(r => r.role_code === 'PRINCIPAL');
+              }
+              if (hasPrincipalRole) {
+                payload.is_principal = true;
+                payload.is_internship_read_only = true;
+              } else {
+                return null;
+              }
+            }
+          } catch (_e) {
+            return null;
+          }
+        } else {
+          return null;
+        }
       } else {
         if (actualRole !== expectedRole) return null;
       }

@@ -388,6 +388,11 @@ export class InternshipOpportunityService {
       err.status = 400;
       throw err;
     }
+    if (data.startDate && data.endDate && data.endDate < data.startDate) {
+      const err = new Error('End date cannot be earlier than start date');
+      err.status = 400;
+      throw err;
+    }
 
     const eligibleBranches = Array.isArray(data.eligibleBranches) && data.eligibleBranches.length > 0
       ? data.eligibleBranches
@@ -469,6 +474,14 @@ export class InternshipOpportunityService {
       throw err;
     }
 
+    const effectiveStartDate = data.startDate !== undefined ? data.startDate : opp.start_date;
+    const effectiveEndDate = data.endDate !== undefined ? data.endDate : opp.end_date;
+    if (effectiveStartDate && effectiveEndDate && String(effectiveEndDate) < String(effectiveStartDate)) {
+      const err = new Error('End date cannot be earlier than start date');
+      err.status = 400;
+      throw err;
+    }
+
     const updateFields = {};
     if (data.companyId !== undefined) updateFields.company_id = Number(data.companyId);
     if (data.title !== undefined) updateFields.title = data.title.trim();
@@ -478,7 +491,9 @@ export class InternshipOpportunityService {
     if (data.requiredQualifications !== undefined) updateFields.required_qualifications = data.requiredQualifications?.trim() || null;
     if (data.eligibleBranches !== undefined) updateFields.eligible_branches = data.eligibleBranches;
     if (data.eligibleAcademicYears !== undefined) updateFields.eligible_academic_years = data.eligibleAcademicYears;
-    if (data.minCgpa !== undefined) updateFields.min_cgpa = data.minCgpa ? String(data.minCgpa) : null;
+    if (data.minCgpa !== undefined) {
+      updateFields.min_cgpa = data.minCgpa !== null && data.minCgpa !== '' ? String(data.minCgpa) : null;
+    }
     if (data.startDate !== undefined) updateFields.start_date = data.startDate || null;
     if (data.endDate !== undefined) updateFields.end_date = data.endDate || null;
     if (data.duration !== undefined) updateFields.duration = data.duration?.trim() || null;
