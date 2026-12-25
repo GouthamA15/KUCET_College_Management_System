@@ -765,8 +765,12 @@ function suppressRuledNotebookLines(rgba, width, height, alphaThreshold = 16) {
       const g = rgba[o + 1];
       const b = rgba[o + 2];
       const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      // Preserve dark crossing pen ink (luma < 75) and blue ink dominance (b - r >= 12)
-      if (luma >= 75 && b - r < 12 && r - g >= 18 && r >= b - 10) {
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const sat = (maxC - minC) / Math.max(1, maxC);
+      // Require true saturated pink/magenta ruled-line ink so warm/pinkish paper
+      // and thin gray/brown ballpoint strokes (e.g. "T. Mahipal.") are never erased.
+      if (luma >= 85 && r - g >= 35 && r - b >= 12 && sat >= 0.25) {
         pinkMask[idx] = 1;
         colPink[x]++;
         totalPink++;
@@ -783,10 +787,10 @@ function suppressRuledNotebookLines(rgba, width, height, alphaThreshold = 16) {
     }
   }
 
-  if (pinkCols / width >= 0.50 && nonZeroColCounts.length > 0) {
+  if (pinkCols / width >= 0.55 && nonZeroColCounts.length > 0) {
     nonZeroColCounts.sort((a, b) => a - b);
     const medianThickness = nonZeroColCounts[nonZeroColCounts.length >> 1];
-    if (medianThickness <= 16 || totalPink < total * 0.12) {
+    if (medianThickness <= 14) {
       // Erase core pink/magenta ruled-line pixels
       for (let i = 0; i < total; i++) {
         if (!pinkMask[i]) continue;
@@ -810,7 +814,10 @@ function suppressRuledNotebookLines(rgba, width, height, alphaThreshold = 16) {
           const g = rgba[o + 1];
           const b = rgba[o + 2];
           const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-          if (luma < 95 || b - r >= 12 || r - g < 12 || r < b - 5) continue;
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const sat = (maxC - minC) / Math.max(1, maxC);
+          if (luma < 95 || b - r >= 12 || r - g < 20 || r - b < 6 || sat < 0.16) continue;
 
           let adjPink = false;
           for (let dy = -1; dy <= 1 && !adjPink; dy++) {
@@ -954,9 +961,9 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
     labels[start] = label;
 
     let area = 0;
+    let sumAlpha = 0;
     let maxAlpha = 0;
     let solidPixels = 0;
-    let highInkPixels = 0;
     let minX = width;
     let maxX = -1;
     let minY = height;
@@ -978,9 +985,9 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
       const a = rgba[o + 3];
 
       area++;
+      sumAlpha += a;
       if (a > maxAlpha) maxAlpha = a;
       if (a >= 160) solidPixels++;
-      if (a >= 215) highInkPixels++;
       sumX += x;
       sumY += y;
       sumR += rgba[o];
@@ -1019,9 +1026,10 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
     components.push({
       label,
       area,
+      meanAlpha: sumAlpha / area,
       maxAlpha,
       solidPixels,
-      highInkPixels,
+      solidRatio: solidPixels / area,
       minX,
       maxX,
       minY,
@@ -1045,12 +1053,33 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
     return { clutterRemoved: false, removedPixels: 0, remainingPixels: 0 };
   }
 
-  let peakSignatureAlpha = 0;
-  for (const c of components) {
-    if (c.solidPixels >= 20 && c.maxAlpha > peakSignatureAlpha) {
-      peakSignatureAlpha = c.maxAlpha;
+  // Locate main dark handwriting band (used for faint/embossed detachment, grain despeckling,
+  // and top/bottom paper-edge shadow line removal)
+  const darkCore = components.filter((c) => c.solidPixels >= 20 && c.maxAlpha >= 180);
+  let coreMinX = 0;
+  let coreMaxX = width - 1;
+  let coreMinY = 0;
+  let coreMaxY = height - 1;
+  if (darkCore.length > 0) {
+    coreMinX = width;
+    coreMaxX = -1;
+    coreMinY = height;
+    coreMaxY = -1;
+    for (const s of darkCore) {
+      if (s.minX < coreMinX) coreMinX = s.minX;
+      if (s.maxX > coreMaxX) coreMaxX = s.maxX;
+      if (s.minY < coreMinY) coreMinY = s.minY;
+      if (s.maxY > coreMaxY) coreMaxY = s.maxY;
     }
   }
+  const coreBandH = Math.max(20, coreMaxY - coreMinY + 1);
+  const faintDetachDist = Math.max(26, Math.round(coreBandH * 0.35));
+
+  const distToCore = (c) => {
+    const dx = Math.max(0, coreMinX - c.maxX, c.minX - coreMaxX);
+    const dy = Math.max(0, coreMinY - c.maxY, c.minY - coreMaxY);
+    return Math.hypot(dx, dy);
+  };
 
   const removeLabels = new Set();
   for (const c of components) {
@@ -1064,25 +1093,37 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
       continue;
     }
 
-    // 1. Ink-core & embossed-dent validation:
-    //    - Drop fuzzy low-opacity paper-shadow smudges (maxAlpha < 165)
-    //    - When real dark pen ink exists (peakSignatureAlpha >= 215), also drop detached
-    //      embossed paper indentations lacking a strong ink core (highInkPixels < 4 && maxAlpha < 215),
-    //      while preserving crisp punctuation dots (maxAlpha >= 175 && area <= 120).
-    const lacksInkCore = c.maxAlpha < 165 || (c.solidPixels < 4 && c.area > 12);
-    const isCrispPunctuation = c.maxAlpha >= 175 && c.area <= 120;
-    const isEmbossedDent =
-      peakSignatureAlpha >= 215 &&
-      !isCrispPunctuation &&
-      c.highInkPixels < 4 &&
-      c.maxAlpha < 215;
-    if (lacksInkCore || isEmbossedDent) {
+    // 0b. Paper-grain despeckling: remove tiny isolated 1-8 px specks (maxAlpha < 190)
+    //     not within 4 px of a real stroke (never touches thin strokes or punctuation dots).
+    if (darkCore.length > 0 && c.area <= 8 && c.maxAlpha < 190 && distToCore(c) > 4) {
+      removeLabels.add(c.label);
+      continue;
+    }
+
+    // 0c. Top/bottom faint paper-edge shadow lines separated by >= 20 px from main handwriting
+    const aspect = c.bboxW / Math.max(1, c.bboxH);
+    if (
+      darkCore.length > 0 &&
+      c.bboxW >= width * 0.30 &&
+      aspect >= 5 &&
+      (c.meanAlpha < 160 || c.solidRatio < 0.35)
+    ) {
+      const vGap = Math.max(0, coreMinY - c.maxY, c.minY - coreMaxY);
+      if (vGap >= 20) {
+        removeLabels.add(c.label);
+        continue;
+      }
+    }
+
+    // 1. Faint/embossed component rule (stroke-preserving):
+    //    Only drop as faint/embossed if BOTH faint everywhere (maxAlpha < 130)
+    //    AND spatially detached from the dominant signature band.
+    if (c.maxAlpha < 130 && (darkCore.length === 0 || distToCore(c) > faintDetachDist)) {
       removeLabels.add(c.label);
       continue;
     }
 
     // 1b. Structural notebook spine / page-edge L-frame or long straight shadow bar
-    const aspect = c.bboxW / Math.max(1, c.bboxH);
     const isLongShadowBar =
       c.touchesEdge &&
       ((aspect >= 7 && c.bboxW >= width * 0.40) ||
@@ -1851,14 +1892,19 @@ function isolateDominantSignatureCluster(rgba, width, height, alphaThreshold = 1
   let keptMinY = dominant.minY;
   let keptMaxY = dominant.maxY;
 
+  const domH = Math.max(20, dominant.maxY - dominant.minY + 1);
   for (let i = 1; i < clusters.length; i++) {
     const cl = clusters[i];
     const dist = bboxDist(cl, dominant);
+    // Strictly drop secondary clusters detached vertically above/below the dominant signature band
+    // (e.g. top paper-edge shadows and vertical cloth folds above "B. Kavya Sri")
+    const vGap = Math.max(0, dominant.minY - cl.maxY, cl.minY - dominant.maxY);
+    const verticallyAligned = vGap <= domH * 0.5;
     const isLargeSecondary = cl.solidSum >= dominant.solidSum * 0.2 && dist <= secondaryGap;
     const isSmallNonOutlier = cl.solidSum >= totalSolid * 0.15 && dist <= secondaryGap * 1.4;
     const isLowContrastDetached =
       cl.solidRatio < 0.25 || (cl.highInkSum || 0) / Math.max(1, cl.areaSum || 1) < 0.15;
-    if (!isLowContrastDetached && (isLargeSecondary || isSmallNonOutlier)) {
+    if (verticallyAligned && !isLowContrastDetached && (isLargeSecondary || isSmallNonOutlier)) {
       for (const c of cl.items) {
         const isPeripheralBlob = c.fillRatio > 0.42 && Math.min(c.bboxW, c.bboxH) >= 14;
         if (!isPeripheralBlob) {
@@ -1945,14 +1991,14 @@ async function processSignatureToTransparentPng(rgbBuffer, width, height) {
   let autoDeskewed = false;
   let deskewAngleDeg = 0;
 
-  // Step 2: 90° vertical orientation fix ONLY when the isolated dominant cluster itself
-  // is genuinely vertical (prevents false rotation on portrait photos of horizontal signatures).
-  let moments = computeSignatureMoments(rgba, curW, curH, 140);
+  // Step 2: Ultra-strict 90° vertical orientation fix on high-confidence ink strokes (alpha >= 180)
+  // inside the dominant interior cluster (never flips horizontal signatures on portrait photos).
+  let moments = computeSignatureMoments(rgba, curW, curH, 180);
   if (
     moments.count > 0 &&
-    moments.sigH > moments.sigW * 1.2 &&
-    Math.abs(moments.thetaDeg) > 55 &&
-    moments.elongation >= 1.8
+    moments.sigH > moments.sigW &&
+    Math.abs(moments.thetaDeg) >= 70 &&
+    moments.elongation >= 2.0
   ) {
     const rot90 = await sharp(rgba, { raw: { width: curW, height: curH, channels: 4 } })
       .rotate(-90, { background: { r: 0, g: 0, b: 0, alpha: 0 } })
@@ -1963,20 +2009,17 @@ async function processSignatureToTransparentPng(rgbBuffer, width, height) {
     curH = rot90.info.height;
     autoRotated90 = true;
     isolateDominantSignatureCluster(rgba, curW, curH, 16);
-    moments = computeSignatureMoments(rgba, curW, curH, 140);
+    moments = computeSignatureMoments(rgba, curW, curH, 180);
   }
 
-  // Step 3: Gentle deskew / baseline straightening on clean dominant-cluster solid ink (alpha >= 140)
-  // In image coords (x right, y down), upward-sloping signature has thetaDeg < 0,
-  // so rotating by -thetaDeg (positive clockwise) levels it horizontally to ~0°.
-  // Angle cap raised to 45° (elongation >= 1.8) to straighten steeply diagonal signatures.
+  // Step 3: Gentle deskew strictly within ±25° on high-confidence ink strokes (alpha >= 180)
   let thetaBefore = Number(moments.thetaDeg.toFixed(2));
   let thetaAfter = thetaBefore;
   if (
     moments.count > 0 &&
-    moments.elongation >= 1.8 &&
-    Math.abs(moments.thetaDeg) >= 2.0 &&
-    Math.abs(moments.thetaDeg) <= 45
+    moments.elongation >= 2.5 &&
+    Math.abs(moments.thetaDeg) >= 2.5 &&
+    Math.abs(moments.thetaDeg) <= 25
   ) {
     deskewAngleDeg = -moments.thetaDeg;
     const deskewed = await sharp(rgba, { raw: { width: curW, height: curH, channels: 4 } })
@@ -1988,7 +2031,7 @@ async function processSignatureToTransparentPng(rgbBuffer, width, height) {
       deskewed.data,
       deskewed.info.width,
       deskewed.info.height,
-      140
+      180
     );
 
     // Self-check guard: keep deskewed output only if residual angle moved closer to 0°

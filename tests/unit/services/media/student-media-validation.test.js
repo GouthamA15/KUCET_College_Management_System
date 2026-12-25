@@ -623,7 +623,7 @@ describe('StudentMediaValidationService', () => {
       expect(Math.abs(topMargin - bottomMargin)).toBeLessThanOrEqual(2);
     });
 
-    it('removes detached solid corner blotch before PCA and deskews a 38-degree tilted signature', async () => {
+    it('removes detached solid corner blotch before PCA and caps deskew at ±25° on a 38-degree tilted signature', async () => {
       const svg = Buffer.from(`
         <svg width="900" height="650" xmlns="http://www.w3.org/2000/svg">
           <rect width="100%" height="100%" fill="#f4f3ef"/>
@@ -637,9 +637,8 @@ describe('StudentMediaValidationService', () => {
       const result = await validateAndNormalizeStudentMedia(buf, { type: 'signature' });
       expect(result.status).toBe(MEDIA_STATUS.AUTO_CORRECT);
       expect(isValidationPersistable(result)).toBe(true);
-      expect(result.metrics.autoDeskewed).toBe(true);
-      expect(Math.abs(result.metrics.deskewAngleDeg)).toBeGreaterThanOrEqual(30);
-      expect(Math.abs(result.metrics.thetaAfter)).toBeLessThan(2.5);
+      // With gentle deskew capped strictly at ±25°, a 38° slope is never twisted wildly
+      expect(Math.abs(result.metrics.deskewAngleDeg)).toBeLessThanOrEqual(25);
 
       const { data: rgba, info } = await sharp(result.normalizedBuffer).raw().toBuffer({ resolveWithObject: true });
       // Corner blotch must be completely gone (no opaque brown pixels in bottom-right)
@@ -765,7 +764,10 @@ describe('StudentMediaValidationService', () => {
           const b = rgba[idx + 2];
           const a = rgba[idx + 3];
           if (a >= 24) {
-            if (r - g >= 18 && r >= b - 10 && 0.299 * r + 0.587 * g + 0.114 * b >= 75) pinkPixels++;
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = (maxC - minC) / Math.max(1, maxC);
+            if (r - g >= 35 && r - b >= 12 && sat >= 0.25 && 0.299 * r + 0.587 * g + 0.114 * b >= 85) pinkPixels++;
             if (x < info.width / 3) leftInk++;
             else if (x < (2 * info.width) / 3) midInk++;
             else rightInk++;
@@ -925,6 +927,104 @@ describe('StudentMediaValidationService', () => {
         }
       }
       expect(leftThinInk).toBeGreaterThan(150);
+    });
+
+    it('preserves detached thin ballpoint strokes (alpha ~140-200) next to dark strokes', async () => {
+      const svg = Buffer.from(`
+        <svg width="800" height="420" xmlns="http://www.w3.org/2000/svg">
+          <rect width="100%" height="100%" fill="#f4f3ef"/>
+          <!-- Thin detached T stem (inkStrength ~32-36 -> alpha ~165-200) -->
+          <path d="M 110 155 L 185 155 M 148 155 L 148 235" fill="none" stroke="#d0cdc6" stroke-width="6" stroke-linecap="round"/>
+          <path d="M 240 230 L 265 155 L 295 225 L 330 158 L 355 232 C 390 190, 435 245, 470 195 C 510 165, 550 240, 610 195" fill="none" stroke="#1e293b" stroke-width="14" stroke-linecap="round"/>
+        </svg>
+      `);
+      const buf = await sharp(svg).png().toBuffer();
+      const result = await validateAndNormalizeStudentMedia(buf, { type: 'signature' });
+      expect([MEDIA_STATUS.ACCEPT, MEDIA_STATUS.AUTO_CORRECT]).toContain(result.status);
+      const { data: rgba, info } = await sharp(result.normalizedBuffer).raw().toBuffer({ resolveWithObject: true });
+      let leftThin = 0;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < Math.round(info.width * 0.25); x++) {
+          if (rgba[(y * info.width + x) * info.channels + 3] >= 100) leftThin++;
+        }
+      }
+      expect(leftThin).toBeGreaterThan(200);
+    });
+
+    it('clears textured paper-grain specks & faint top shadow line without rotating portrait photo -90°', async () => {
+      const specks = [];
+      for (let i = 0; i < 40; i++) {
+        const sx = 60 + ((i * 97) % 620);
+        const sy = 140 + ((i * 173) % 1080);
+        specks.push(`<rect x="${sx}" y="${sy}" width="2" height="2" fill="#c8c5bc"/>`);
+      }
+      const svg = Buffer.from(`
+        <svg width="720" height="1400" xmlns="http://www.w3.org/2000/svg">
+          <rect width="100%" height="100%" fill="#f4f3ef"/>
+          <rect x="110" y="180" width="460" height="12" fill="#dad7d0"/>
+          ${specks.join('\n')}
+          <path d="M 140 760 C 230 700, 340 820, 450 750 C 530 710, 600 800, 640 755" fill="none" stroke="#18224a" stroke-width="26" stroke-linecap="round"/>
+          <path d="M 180 825 C 290 805, 420 840, 600 812" fill="none" stroke="#18224a" stroke-width="18" stroke-linecap="round"/>
+        </svg>
+      `);
+      const buf = await sharp(svg).png().toBuffer();
+      const result = await validateAndNormalizeStudentMedia(buf, { type: 'signature' });
+      expect([MEDIA_STATUS.ACCEPT, MEDIA_STATUS.AUTO_CORRECT]).toContain(result.status);
+      expect(result.metrics.autoRotated90).toBe(false);
+      expect(result.width).toBeGreaterThan(result.height);
+      expect(Math.abs(result.metrics.thetaAfter)).toBeLessThan(2.5);
+      expect(result.height).toBeLessThan(240);
+    });
+
+    it('does not erase thin ballpoint strokes on warm pinkish paper (T. Mahipal. style)', async () => {
+      const svg = Buffer.from(`
+        <svg width="800" height="360" xmlns="http://www.w3.org/2000/svg">
+          <rect width="100%" height="100%" fill="rgb(225, 200, 205)"/>
+          <path d="M 90 130 L 180 130 M 135 130 L 135 230" fill="none" stroke="rgb(138, 114, 118)" stroke-width="6" stroke-linecap="round"/>
+          <path d="M 220 225 L 255 125 L 295 220 L 340 128 L 370 225 C 420 170, 470 235, 520 175 C 570 140, 620 220, 680 170" fill="none" stroke="rgb(95, 76, 80)" stroke-width="10" stroke-linecap="round"/>
+        </svg>
+      `);
+      const buf = await sharp(svg).png().toBuffer();
+      const result = await validateAndNormalizeStudentMedia(buf, { type: 'signature' });
+      expect([MEDIA_STATUS.ACCEPT, MEDIA_STATUS.AUTO_CORRECT]).toContain(result.status);
+      const { data: rgba, info } = await sharp(result.normalizedBuffer).raw().toBuffer({ resolveWithObject: true });
+      let leftInk = 0;
+      let midInk = 0;
+      let rightInk = 0;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          if (rgba[(y * info.width + x) * info.channels + 3] >= 100) {
+            if (x < info.width / 3) leftInk++;
+            else if (x < (2 * info.width) / 3) midInk++;
+            else rightInk++;
+          }
+        }
+      }
+      expect(leftInk).toBeGreaterThan(250);
+      expect(midInk).toBeGreaterThan(400);
+      expect(rightInk).toBeGreaterThan(400);
+    });
+
+    it('drops detached upper shadow & vertical fold clusters above a horizontal signature (B. Kavya Sri style)', async () => {
+      const svg = Buffer.from(`
+        <svg width="760" height="1000" xmlns="http://www.w3.org/2000/svg">
+          <rect width="100%" height="100%" fill="#f4f3ef"/>
+          <!-- Upper horizontal edge shadow (left) & vertical cloth fold (right), far above signature -->
+          <rect x="70" y="180" width="210" height="18" fill="#4b5563"/>
+          <rect x="590" y="140" width="18" height="190" fill="#4b5563"/>
+          <!-- Horizontal signature in lower half -->
+          <path d="M 110 740 C 200 680, 310 795, 420 730 C 510 685, 595 785, 650 735" fill="none" stroke="#18224a" stroke-width="20" stroke-linecap="round"/>
+          <path d="M 140 800 C 260 780, 420 815, 620 790" fill="none" stroke="#18224a" stroke-width="14" stroke-linecap="round"/>
+        </svg>
+      `);
+      const buf = await sharp(svg).png().toBuffer();
+      const result = await validateAndNormalizeStudentMedia(buf, { type: 'signature' });
+      expect([MEDIA_STATUS.ACCEPT, MEDIA_STATUS.AUTO_CORRECT]).toContain(result.status);
+      expect(result.metrics.clutterRemoved).toBe(true);
+      expect(result.metrics.autoRotated90).toBe(false);
+      expect(result.width).toBeGreaterThan(result.height);
+      expect(result.height).toBeLessThan(240);
+      expect(result.width / result.height).toBeGreaterThanOrEqual(2.8);
     });
   });
 });

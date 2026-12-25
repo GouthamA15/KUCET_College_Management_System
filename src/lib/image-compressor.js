@@ -134,7 +134,10 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
             if (d[o + 3] < 16) continue;
             const r = d[o], g = d[o + 1], b = d[o + 2];
             const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-            if (lum >= 75 && b - r < 12 && r - g >= 18 && r >= b - 10) {
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = (maxC - minC) / Math.max(1, maxC);
+            if (lum >= 85 && r - g >= 35 && r - b >= 12 && sat >= 0.25) {
                 pinkMask[idx] = 1;
                 colPink[x]++;
                 totalPink++;
@@ -146,10 +149,10 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
     for (let x = 0; x < w; x++) {
         if (colPink[x] > 0) { pinkCols++; nzCols.push(colPink[x]); }
     }
-    if (pinkCols / w >= 0.50 && nzCols.length > 0) {
+    if (pinkCols / w >= 0.55 && nzCols.length > 0) {
         nzCols.sort((a, b) => a - b);
         const medThick = nzCols[nzCols.length >> 1];
-        if (medThick <= 16 || totalPink < total * 0.12) {
+        if (medThick <= 14) {
             for (let i = 0; i < total; i++) {
                 if (!pinkMask[i]) continue;
                 const o = i * 4;
@@ -165,7 +168,10 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
                     if (d[o + 3] < 16) continue;
                     const r = d[o], g = d[o + 1], b = d[o + 2];
                     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-                    if (lum < 95 || b - r >= 12 || r - g < 12 || r < b - 5) continue;
+                    const maxC = Math.max(r, g, b);
+                    const minC = Math.min(r, g, b);
+                    const sat = (maxC - minC) / Math.max(1, maxC);
+                    if (lum < 95 || b - r >= 12 || r - g < 20 || r - b < 6 || sat < 0.16) continue;
                     let adj = false;
                     for (let dy = -1; dy <= 1 && !adj; dy++) {
                         const ny = y + dy;
@@ -256,7 +262,7 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
         queue[tail++] = start;
         labels[start] = label;
 
-        let area = 0, maxAlpha = 0, solidPixels = 0, highInkPixels = 0;
+        let area = 0, sumAlpha = 0, maxAlpha = 0, solidPixels = 0;
         let minX = w, maxX = -1, minY = h, maxY = -1, sumX = 0, sumY = 0, sumR = 0, sumB = 0;
         let tT = false, tB = false, tL = false, tR = false;
 
@@ -267,9 +273,9 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
             const o = idx * 4;
             const a = d[o + 3];
             area++;
+            sumAlpha += a;
             if (a > maxAlpha) maxAlpha = a;
             if (a >= 160) solidPixels++;
-            if (a >= 215) highInkPixels++;
             sumX += x;
             sumY += y;
             sumR += d[o];
@@ -303,17 +309,30 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
         const bboxW = maxX - minX + 1;
         const bboxH = maxY - minY + 1;
         components.push({
-            label, area, maxAlpha, solidPixels, highInkPixels, minX, maxX, minY, maxY, bboxW, bboxH,
+            label, area, meanAlpha: sumAlpha / area, maxAlpha, solidPixels, solidRatio: solidPixels / area,
+            minX, maxX, minY, maxY, bboxW, bboxH,
             cx: sumX / area, cy: sumY / area, avgR: sumR / area, avgB: sumB / area,
             fillRatio: area / Math.max(1, bboxW * bboxH),
             tT, tB, tL, tR, touchesEdge: tT || tB || tL || tR,
         });
     }
 
-    let peakSigAlpha = 0;
-    for (const c of components) {
-        if (c.solidPixels >= 20 && c.maxAlpha > peakSigAlpha) peakSigAlpha = c.maxAlpha;
+    const darkCore = components.filter((c) => c.solidPixels >= 20 && c.maxAlpha >= 180);
+    let cMinX = 0, cMaxX = w - 1, cMinY = 0, cMaxY = h - 1;
+    if (darkCore.length > 0) {
+        cMinX = w; cMaxX = -1; cMinY = h; cMaxY = -1;
+        for (const s of darkCore) {
+            if (s.minX < cMinX) cMinX = s.minX;
+            if (s.maxX > cMaxX) cMaxX = s.maxX;
+            if (s.minY < cMinY) cMinY = s.minY;
+            if (s.maxY > cMaxY) cMaxY = s.maxY;
+        }
     }
+    const faintDetach = Math.max(26, Math.round(Math.max(20, cMaxY - cMinY + 1) * 0.35));
+    const distToCore = (c) => Math.hypot(
+        Math.max(0, cMinX - c.maxX, c.minX - cMaxX),
+        Math.max(0, cMinY - c.maxY, c.minY - cMaxY)
+    );
 
     const removeLabels = new Set();
     for (const c of components) {
@@ -322,12 +341,24 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
             (c.bboxH > h * 0.40 && c.bboxW <= 26 && c.area / c.bboxH < 10);
         if (isHairline) { removeLabels.add(c.label); continue; }
 
-        const lacksInkCore = c.maxAlpha < 165 || (c.solidPixels < 4 && c.area > 12);
-        const isCrispPunct = c.maxAlpha >= 175 && c.area <= 120;
-        const isEmbossed = peakSigAlpha >= 215 && !isCrispPunct && c.highInkPixels < 4 && c.maxAlpha < 215;
-        if (lacksInkCore || isEmbossed) { removeLabels.add(c.label); continue; }
+        // Paper-grain despeckling: drop isolated 1-8 px specks (maxAlpha < 190) far (> 4 px) from real strokes
+        if (darkCore.length > 0 && c.area <= 8 && c.maxAlpha < 190 && distToCore(c) > 4) {
+            removeLabels.add(c.label); continue;
+        }
 
+        // Top/bottom faint paper-edge shadow lines separated by >= 20 px from main handwriting
         const aspect = c.bboxW / Math.max(1, c.bboxH);
+        if (darkCore.length > 0 && c.bboxW >= w * 0.30 && aspect >= 5 && (c.meanAlpha < 160 || c.solidRatio < 0.35)) {
+            if (Math.max(0, cMinY - c.maxY, c.minY - cMaxY) >= 20) {
+                removeLabels.add(c.label); continue;
+            }
+        }
+
+        // Faint/embossed rule: drop only if faint everywhere (maxAlpha < 130) AND detached from main band
+        if (c.maxAlpha < 130 && (darkCore.length === 0 || distToCore(c) > faintDetach)) {
+            removeLabels.add(c.label); continue;
+        }
+
         const isLongBar =
             c.touchesEdge &&
             ((aspect >= 7 && c.bboxW >= w * 0.40) ||
@@ -566,7 +597,7 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
             const bw = Math.max(1, cl.maxX - cl.minX + 1), bh = Math.max(1, cl.maxY - cl.minY + 1);
             const sr = cl.solidSum / Math.max(1, cl.areaSum || 1);
             const fr = (cl.areaSum || 0) / (bw * bh);
-            return { ...cl, isCrisp: sr >= 0.30 && fr < 0.35, isBlob: sr < 0.25 || fr > 0.45 };
+            return { ...cl, solidRatio: sr, isCrisp: sr >= 0.30 && fr < 0.35, isBlob: sr < 0.25 || fr > 0.45 };
         }).sort((a, b) => {
             if (a.isCrisp && b.isBlob && a.solidSum >= b.solidSum * 0.15) return -1;
             if (b.isCrisp && a.isBlob && b.solidSum >= a.solidSum * 0.15) return 1;
@@ -574,13 +605,16 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
         });
         if (sorted.length <= 1 || totSol === 0) return false;
         const dom = sorted[0];
+        const domH = Math.max(20, dom.maxY - dom.minY + 1);
         const keep = new Set(dom.items.map((c) => c.label));
         let kMinX = dom.minX, kMaxX = dom.maxX, kMinY = dom.minY, kMaxY = dom.maxY;
         for (let i = 1; i < sorted.length; i++) {
             const cl = sorted[i];
             const dCl = dist(cl, dom);
+            const vGap = Math.max(0, dom.minY - cl.maxY, cl.minY - dom.maxY);
+            const verticallyAligned = vGap <= domH * 0.5;
             const isLowContrastDetached = cl.solidRatio < 0.25 || (cl.highInkSum || 0) / Math.max(1, cl.areaSum || 1) < 0.15;
-            if (!isLowContrastDetached && ((cl.solidSum >= dom.solidSum * 0.2 && dCl <= secondaryGap) || (cl.solidSum >= totSol * 0.15 && dCl <= secondaryGap * 1.4))) {
+            if (verticallyAligned && !isLowContrastDetached && ((cl.solidSum >= dom.solidSum * 0.2 && dCl <= secondaryGap) || (cl.solidSum >= totSol * 0.15 && dCl <= secondaryGap * 1.4))) {
                 for (const c of cl.items) {
                     if (!(c.fillRatio > 0.42 && Math.min(c.bboxW, c.bboxH) >= 14)) {
                         keep.add(c.label);
@@ -630,7 +664,7 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
         let cnt = 0, sx = 0, sy = 0, minX = cnv.width, maxX = -1, minY = cnv.height, maxY = -1;
         for (let y = 0; y < cnv.height; y++) {
             for (let x = 0; x < cnv.width; x++) {
-                if (cd[(y * cnv.width + x) * 4 + 3] >= 140) {
+                if (cd[(y * cnv.width + x) * 4 + 3] >= 180) {
                     cnt++; sx += x; sy += y;
                     if (x < minX) minX = x; if (x > maxX) maxX = x;
                     if (y < minY) minY = y; if (y > maxY) maxY = y;
@@ -643,7 +677,7 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
         for (let y = minY; y <= maxY; y++) {
             const dy = y - cy;
             for (let x = minX; x <= maxX; x++) {
-                if (cd[(y * cnv.width + x) * 4 + 3] >= 140) {
+                if (cd[(y * cnv.width + x) * 4 + 3] >= 180) {
                     const dx = x - cx;
                     mu20 += dx * dx; mu02 += dy * dy; mu11 += dx * dy;
                 }
@@ -675,13 +709,13 @@ function postProcessSignaturePreviewCanvas(canvas, disableAutoRotate = false) {
     let rotated = false;
     if (!disableAutoRotate) {
         let m = moments(work);
-        if (m.cnt > 0 && m.sigH > m.sigW * 1.2 && Math.abs(m.thetaDeg) > 55 && m.elongation >= 1.8) {
+        if (m.cnt > 0 && m.sigH > m.sigW && Math.abs(m.thetaDeg) >= 70 && m.elongation >= 2.0) {
             work = rotateCanvas(work, -90);
             rotated = true;
             isolateDominantCluster(work);
             m = moments(work);
         }
-        if (m.cnt > 0 && m.elongation >= 1.8 && Math.abs(m.thetaDeg) >= 2.0 && Math.abs(m.thetaDeg) <= 45) {
+        if (m.cnt > 0 && m.elongation >= 2.5 && Math.abs(m.thetaDeg) >= 2.5 && Math.abs(m.thetaDeg) <= 25) {
             const candidate = rotateCanvas(work, -m.thetaDeg);
             const after = moments(candidate);
             if (Math.abs(after.thetaDeg) < Math.abs(m.thetaDeg)) {
