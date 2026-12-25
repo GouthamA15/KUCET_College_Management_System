@@ -18,6 +18,7 @@ import {
   validateStudentSignatureFile 
 } from '@/components/admission/StudentSignatureGuidance';
 import { ApaarGuidanceModal } from '@/components/admission/ApaarGuidanceModal';
+import TransparentSignaturePreview from '@/components/ui/TransparentSignaturePreview';
 import { 
   CheckCircle2, 
   AlertCircle, 
@@ -127,6 +128,7 @@ const AdmissionPage = () => {
         });
     };
     const [files, setFiles] = useState({ pfp: null, signature: null });
+    const [sigManuallyRotated, setSigManuallyRotated] = useState(false);
     const [isPhotoGuidanceModalOpen, setIsPhotoGuidanceModalOpen] = useState(false);
     const [isSignatureGuidanceModalOpen, setIsSignatureGuidanceModalOpen] = useState(false);
     const [isApaarGuidanceModalOpen, setIsApaarGuidanceModalOpen] = useState(false);
@@ -414,6 +416,7 @@ const AdmissionPage = () => {
 
             const reader = new FileReader();
             reader.onloadend = () => {
+                setSigManuallyRotated(false);
                 setFiles(prev => ({ ...prev, signature: reader.result }));
                 toast.success('Signature uploaded successfully!');
             };
@@ -1055,6 +1058,25 @@ const AdmissionPage = () => {
                                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
                                     {files.pfp ? 'Change Photo' : 'Upload Photo'}
                                 </button>
+                                {files.pfp && (
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            try {
+                                                const { rotateImageDataUrl } = await import('@/lib/image-compressor');
+                                                const rotated = await rotateImageDataUrl(files.pfp, 90);
+                                                setFiles(prev => ({ ...prev, pfp: rotated }));
+                                                toast.success('Photo rotated 90°.');
+                                            } catch (_err) {
+                                                toast.error('Could not rotate photo.');
+                                            }
+                                        }}
+                                        className="mt-2 cursor-pointer text-[11px] font-semibold text-slate-600 hover:text-indigo-700 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-md px-2.5 py-1 transition"
+                                        aria-label="Rotate student photo 90 degrees"
+                                    >
+                                        ↻ Rotate 90°
+                                    </button>
+                                )}
                                 <input
                                     ref={pfpInputRef}
                                     type="file"
@@ -1083,14 +1105,13 @@ const AdmissionPage = () => {
                                     aria-label={files.signature ? 'Change Signature' : 'Upload Signature'}
                                 >
                                     {files.signature ? (
-                                        <Image 
-                                            onError={(e) => { e.currentTarget.style.display = 'none'; }} 
-                                            src={files.signature} 
-                                            alt="Signature Preview" 
-                                            className="w-full h-full object-contain" 
-                                            width={224} 
-                                            height={80} 
-                                            unoptimized 
+                                        <TransparentSignaturePreview
+                                            src={files.signature}
+                                            alt="Signature Preview"
+                                            className="w-full h-full object-contain"
+                                            width={224}
+                                            height={80}
+                                            disableAutoRotate={sigManuallyRotated}
                                         />
                                     ) : (
                                         <span className="text-[10px] text-gray-400 uppercase font-bold">Signature Preview</span>
@@ -1105,6 +1126,26 @@ const AdmissionPage = () => {
                                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
                                     {files.signature ? 'Change Signature' : 'Upload Signature'}
                                 </button>
+                                {files.signature && (
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            try {
+                                                const { rotateImageDataUrl } = await import('@/lib/image-compressor');
+                                                const rotated = await rotateImageDataUrl(files.signature, 90);
+                                                setSigManuallyRotated(true);
+                                                setFiles(prev => ({ ...prev, signature: rotated }));
+                                                toast.success('Signature rotated 90°.');
+                                            } catch (_err) {
+                                                toast.error('Could not rotate signature.');
+                                            }
+                                        }}
+                                        className="mt-2 cursor-pointer text-[11px] font-semibold text-slate-600 hover:text-indigo-700 bg-slate-50 hover:bg-indigo-50 border border-slate-200 rounded-md px-2.5 py-1 transition"
+                                        aria-label="Rotate student signature 90 degrees"
+                                    >
+                                        ↻ Rotate 90°
+                                    </button>
+                                )}
                                 <input
                                     ref={sigInputRef}
                                     type="file"

@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import QRCode from 'qrcode';
@@ -1457,8 +1456,6 @@ export class IDCardDataService {
   static async updateStudentPhoto({
     rollNo,
     fileBuffer,
-    mimeType = 'image/webp',
-    extension = 'webp',
     updatedByStaffId = null,
     ip = '127.0.0.1',
     userAgent = 'System',
@@ -1480,25 +1477,66 @@ export class IDCardDataService {
       throw new Error(`Eligible finalized student with roll number ${cleanRoll} not found`);
     }
 
-    const uuid = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
-    const relativeKey = `kucet/students/pfp/${uuid}.${extension}`;
+    // 1. Validate & normalize via centralized pipeline before any storage/DB changes
+    const {
+      validateAndNormalizeStudentMedia,
+      isValidationPersistable,
+      buildValidationErrorPayload,
+      toNormalizedDataUri,
+    } = await import('@/services/media/StudentMediaValidationService');
+    const { STORAGE_FOLDERS } = await import('@/lib/storage-config');
 
-    // 1. Upload to storage provider
+    const validation = await validateAndNormalizeStudentMedia(fileBuffer, {
+      type: 'photo',
+      source: 'id_card_upload',
+    });
+
+    if (!isValidationPersistable(validation)) {
+      const payload = buildValidationErrorPayload(validation, 'Photograph');
+      const err = new Error(payload.error);
+      err.statusCode = 400;
+      err.validationPayload = payload;
+      throw err;
+    }
+
+    // 2. Upload normalized image using supported StorageProvider.upload() API
     const storage = getStorageProvider();
-    await storage.uploadFile(fileBuffer, relativeKey, mimeType);
+    const uploadRes = await storage.upload(
+      toNormalizedDataUri(validation),
+      STORAGE_FOLDERS.STUDENTS_PFP
+    );
+    const relativeKey = typeof uploadRes === 'string' ? uploadRes : uploadRes?.path;
+    if (!relativeKey || typeof relativeKey !== 'string') {
+      throw new Error('Storage upload failed to return a valid storage key');
+    }
 
-    // 2. Database persistence into student_images table
-    await db
-      .insert(studentImages)
-      .values({
-        student_id: student.id,
-        pfp: relativeKey,
-      })
-      .onDuplicateKeyUpdate({
-        set: { pfp: relativeKey },
+    // 3. Persist new storage key in DB; rollback new upload if DB fails
+    const previousPhotoKey = student.photoKey || null;
+    try {
+      await db
+        .insert(studentImages)
+        .values({
+          student_id: student.id,
+          pfp: relativeKey,
+        })
+        .onDuplicateKeyUpdate({
+          set: { pfp: relativeKey },
+        });
+    } catch (dbErr) {
+      await storage.delete(relativeKey).catch((rbErr) => {
+        logger.warn({ err: rbErr?.message, relativeKey }, 'Failed to rollback newly uploaded ID photo after DB failure');
       });
+      throw dbErr;
+    }
 
-    // 3. Write structured audit log
+    // 4. Safe cleanup: delete old photo ONLY after DB update succeeded
+    if (previousPhotoKey && previousPhotoKey !== relativeKey) {
+      await storage.delete(previousPhotoKey).catch((delErr) => {
+        logger.warn({ err: delErr?.message, previousPhotoKey }, 'Non-fatal warning deleting previous ID photo');
+      });
+    }
+
+    // 5. Write structured audit log
     try {
       await db.insert(auditLogs).values({
         user_type: 'staff',
@@ -1506,7 +1544,7 @@ export class IDCardDataService {
         action: 'UPDATE_STUDENT_ID_PHOTO',
         entity_name: 'student_images',
         entity_id: String(student.id),
-        old_data: JSON.stringify({ pfp: student.photoKey }),
+        old_data: JSON.stringify({ pfp: previousPhotoKey }),
         new_data: JSON.stringify({ pfp: relativeKey, rollNo: cleanRoll }),
         ip_address: ip,
         user_agent: userAgent,
@@ -1523,6 +1561,9 @@ export class IDCardDataService {
       rollNo: cleanRoll,
       photoKey: relativeKey,
       photoUrl: getAssetUrl(relativeKey),
+      validationStatus: validation.status,
+      wasAutoCorrected: validation.wasAutoCorrected,
+      issues: validation.issues,
     };
   }
 }

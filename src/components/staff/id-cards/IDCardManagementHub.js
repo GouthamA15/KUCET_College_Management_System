@@ -301,7 +301,10 @@ export default function IDCardManagementHub({
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to upload photo');
+        const detailMsg = Array.isArray(err.issues) && err.issues.length > 0
+          ? err.issues.map((i) => i.message).filter(Boolean).join(' ')
+          : null;
+        throw new Error(detailMsg || err.error || 'Failed to upload photo');
       }
 
       const data = await res.json();

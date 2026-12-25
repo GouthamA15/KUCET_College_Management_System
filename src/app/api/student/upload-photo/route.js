@@ -35,31 +35,40 @@ export async function POST(req) {
     const studentId = student.id;
 
     if (pfp) {
-      // 1. Validate Base64 image type (JPEG, PNG, WEBP)
-      if (!pfp.startsWith('data:image/jpeg') && !pfp.startsWith('data:image/png') && !pfp.startsWith('data:image/webp')) {
-        return apiError('Unsupported image type. Only JPG, PNG and WEBP are supported.', 400);
+      // 1. Authoritative server-side security validation, normalization, and quality checks
+      const {
+        validateAndNormalizeStudentMedia,
+        isValidationPersistable,
+        buildValidationErrorPayload,
+        toNormalizedDataUri,
+      } = await import('@/services/media/StudentMediaValidationService');
+
+      const validation = await validateAndNormalizeStudentMedia(pfp, {
+        type: 'photo',
+        source: 'student_upload_photo',
+      });
+
+      if (!isValidationPersistable(validation)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(validation, 'Photograph')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
       }
 
-      // 2. Validate size (Base64 length * 0.75 <= 1MB)
-      const imageBytes = pfp.length * 0.75;
-      if (imageBytes > 1024 * 1024) {
-        return apiError('Image exceeds maximum size of 1MB.', 400);
-      }
-
-      // 3. Delete old photo first (prevent orphan files)
+      // 2. Capture existing photo key BEFORE replacing (safe ordering: do NOT delete yet!)
       const existing = await db.query.studentImages.findFirst({
         where: eq(studentImages.student_id, studentId)
       });
-      if (existing?.pfp) {
-        await storage.delete(existing.pfp).catch(err => {
-          logger.warn('Old photo deletion warning (non-fatal):', err.message);
-        });
-      }
+      const oldPfpKey = existing?.pfp || null;
 
+      // 3. Upload normalized image with a new storage key
       let pfpStorageKey;
       try {
         const { STORAGE_FOLDERS } = await import('@/lib/storage-config');
-        const uploadRes = await storage.upload(pfp, STORAGE_FOLDERS.STUDENTS_PFP);
+        const uploadRes = await storage.upload(
+          toNormalizedDataUri(validation),
+          STORAGE_FOLDERS.STUDENTS_PFP
+        );
         pfpStorageKey = uploadRes?.path || uploadRes;
       } catch (uploadError) {
         logger.error("Storage upload failed:", uploadError);
@@ -70,7 +79,7 @@ export async function POST(req) {
         return apiError('Upload failed: Invalid storage key returned.', 500);
       }
 
-      // 5. Update Database with storage key (NOT a URL)
+      // 4. Update Database with storage key (NOT a URL); rollback new file on DB failure
       try {
         await db.insert(studentImages)
           .values({
@@ -80,9 +89,15 @@ export async function POST(req) {
           .onDuplicateKeyUpdate({ set: { pfp: pfpStorageKey } });
       } catch (dbError) {
         logger.error("Database update failed for student pfp:", dbError);
-        // Rollback: delete the newly uploaded file
         await storage.delete(pfpStorageKey).catch(() => {});
         return apiError('Database update failed.', 500);
+      }
+
+      // 5. Delete old photo ONLY after DB update succeeds
+      if (oldPfpKey && oldPfpKey !== pfpStorageKey) {
+        await storage.delete(oldPfpKey).catch(err => {
+          logger.warn('Old photo deletion warning (non-fatal):', err.message);
+        });
       }
 
       // 6. Real-time broadcast for React refresh
@@ -92,6 +107,13 @@ export async function POST(req) {
       } catch (e) {
         logger.warn('SSE broadcast failed (non-fatal):', e.message);
       }
+
+      return apiResponse({
+        success: true,
+        validationStatus: validation.status,
+        wasAutoCorrected: validation.wasAutoCorrected,
+        issues: validation.issues,
+      });
 
     } else {
       // Remove picture action

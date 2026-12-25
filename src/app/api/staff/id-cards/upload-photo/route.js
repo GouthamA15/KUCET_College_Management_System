@@ -94,6 +94,15 @@ export const POST = wrapHandler({
         ...result,
       });
     } catch (err) {
+      if (err.validationPayload) {
+        return new Response(JSON.stringify(err.validationPayload), {
+          status: err.statusCode || 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (err.statusCode === 403) {
+        return apiError(err.message, 403);
+      }
       logger.error({ rollNo, err: err.message }, '[ID_CARD_PHOTO_UPLOAD_FAILED]');
       return apiError(`Failed to update student photo: ${err.message}`, 500);
     }

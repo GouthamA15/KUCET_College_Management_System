@@ -13,20 +13,60 @@ export const POST = wrapHandler({
     }
 
     const storage = getStorageProvider();
-    
-    // Fix Phase 1: Upload Base64 to Storage instead of passing Base64 to DB
-    if (data.pfp && data.pfp.startsWith('data:image')) {
-      const pfpRes = await storage.upload(data.pfp, STORAGE_FOLDERS.ADMISSION_DRAFTS_PFP);
-      data.pfp = typeof pfpRes === 'string' ? pfpRes : pfpRes?.path;
+    const {
+      validateAndNormalizeStudentMedia,
+      isValidationPersistable,
+      buildValidationErrorPayload,
+      toNormalizedDataUri,
+    } = await import('@/services/media/StudentMediaValidationService');
+
+    let uploadedPfpKey = null;
+    let uploadedSigKey = null;
+
+    if (data.pfp && typeof data.pfp === 'string' && data.pfp.startsWith('data:')) {
+      const pfpVal = await validateAndNormalizeStudentMedia(data.pfp, {
+        type: 'photo',
+        source: 'staff_add_student',
+      });
+      if (!isValidationPersistable(pfpVal)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(pfpVal, 'Photograph')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const pfpRes = await storage.upload(toNormalizedDataUri(pfpVal), STORAGE_FOLDERS.ADMISSION_DRAFTS_PFP);
+      uploadedPfpKey = typeof pfpRes === 'string' ? pfpRes : pfpRes?.path;
+      data.pfp = uploadedPfpKey;
     }
-    
-    if (data.signature && data.signature.startsWith('data:image')) {
-      const sigRes = await storage.upload(data.signature, STORAGE_FOLDERS.ADMISSION_DRAFTS_SIGNATURES);
-      data.signature = typeof sigRes === 'string' ? sigRes : sigRes?.path;
+
+    if (data.signature && typeof data.signature === 'string' && data.signature.startsWith('data:')) {
+      const sigVal = await validateAndNormalizeStudentMedia(data.signature, {
+        type: 'signature',
+        source: 'staff_add_student',
+      });
+      if (!isValidationPersistable(sigVal)) {
+        if (uploadedPfpKey) {
+          await storage.delete(uploadedPfpKey).catch(() => {});
+        }
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(sigVal, 'Signature')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const sigRes = await storage.upload(toNormalizedDataUri(sigVal), STORAGE_FOLDERS.ADMISSION_DRAFTS_SIGNATURES);
+      uploadedSigKey = typeof sigRes === 'string' ? sigRes : sigRes?.path;
+      data.signature = uploadedSigKey;
     }
 
     const staffId = user.staffId || user.id;
-    const studentId = await StudentService.upsertStudent(data, staffId);
+    let studentId;
+    try {
+      studentId = await StudentService.upsertStudent(data, staffId);
+    } catch (err) {
+      if (uploadedPfpKey) await storage.delete(uploadedPfpKey).catch(() => {});
+      if (uploadedSigKey) await storage.delete(uploadedSigKey).catch(() => {});
+      throw err;
+    }
 
     return { 
       success: true, 

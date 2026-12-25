@@ -102,6 +102,62 @@ export async function PUT(req, context) {
     if (studentRows.length === 0) return apiError('Student not found', 404);
     const studentId = studentRows[0].id;
 
+    // Pre-validate & normalize any incoming photo/signature BEFORE starting DB transaction
+    const { STORAGE_FOLDERS } = await import('@/lib/storage-config');
+    const {
+      validateAndNormalizeStudentMedia,
+      isValidationPersistable,
+      buildValidationErrorPayload,
+      toNormalizedDataUri,
+    } = await import('@/services/media/StudentMediaValidationService');
+
+    let validatedPfp = null;
+    if (updatedData.pfp && typeof updatedData.pfp === 'string' && updatedData.pfp.startsWith('data:')) {
+      validatedPfp = await validateAndNormalizeStudentMedia(updatedData.pfp, {
+        type: 'photo',
+        source: 'staff_edit_student',
+      });
+      if (!isValidationPersistable(validatedPfp)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(validatedPfp, 'Photograph')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    let validatedSignature = null;
+    if (updatedData.signature && typeof updatedData.signature === 'string' && updatedData.signature.startsWith('data:')) {
+      validatedSignature = await validateAndNormalizeStudentMedia(updatedData.signature, {
+        type: 'signature',
+        source: 'staff_edit_student',
+      });
+      if (!isValidationPersistable(validatedSignature)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(validatedSignature, 'Signature')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    let oldPfpKey = null;
+    let oldSigKey = null;
+    let newPfpKey = null;
+    let newSigKey = null;
+
+    if (validatedPfp) {
+      const existingImg = await db.query.studentImages.findFirst({ where: eq(studentImages.student_id, studentId) });
+      oldPfpKey = existingImg?.pfp || null;
+      const res = await storage.upload(toNormalizedDataUri(validatedPfp), STORAGE_FOLDERS.STUDENTS_PFP);
+      newPfpKey = typeof res === 'string' ? res : res?.path;
+    }
+    if (validatedSignature) {
+      const existingSig = await db.query.studentSignatures.findFirst({ where: eq(studentSignatures.student_id, studentId) });
+      oldSigKey = existingSig?.signature || null;
+      const res = await storage.upload(toNormalizedDataUri(validatedSignature), STORAGE_FOLDERS.STUDENTS_SIGNATURES);
+      newSigKey = typeof res === 'string' ? res : res?.path;
+    }
+
+    try {
     await db.transaction(async (tx) => {
       // 1. Update Core Students
       const studentUpdate = { /* empty */ };
@@ -260,23 +316,32 @@ export async function PUT(req, context) {
         }
       }
 
-      // 4. Update Images
-      const { STORAGE_FOLDERS } = await import('@/lib/storage-config');
-      if (updatedData.pfp) {
-        const res = await storage.upload(updatedData.pfp, STORAGE_FOLDERS.STUDENTS_PFP);
-        const pfpUrl = typeof res === 'string' ? res : res?.path;
+      // 4. Update Images (already validated, normalized & uploaded above)
+      if (newPfpKey) {
         await tx.insert(studentImages)
-          .values({ student_id: studentId, pfp: pfpUrl })
-          .onDuplicateKeyUpdate({ set: { pfp: pfpUrl } });
+          .values({ student_id: studentId, pfp: newPfpKey })
+          .onDuplicateKeyUpdate({ set: { pfp: newPfpKey } });
       }
-      if (updatedData.signature) {
-        const res = await storage.upload(updatedData.signature, STORAGE_FOLDERS.STUDENTS_SIGNATURES);
-        const sigUrl = typeof res === 'string' ? res : res?.path;
+      if (newSigKey) {
         await tx.insert(studentSignatures)
-          .values({ student_id: studentId, signature: sigUrl })
-          .onDuplicateKeyUpdate({ set: { signature: sigUrl } });
+          .values({ student_id: studentId, signature: newSigKey })
+          .onDuplicateKeyUpdate({ set: { signature: newSigKey } });
       }
     });
+    } catch (txErr) {
+      // Rollback newly uploaded files on DB transaction failure
+      if (newPfpKey) await storage.delete(newPfpKey).catch(() => {});
+      if (newSigKey) await storage.delete(newSigKey).catch(() => {});
+      throw txErr;
+    }
+
+    // Safe cleanup: delete replaced files ONLY after DB transaction succeeded
+    if (newPfpKey && oldPfpKey && oldPfpKey !== newPfpKey) {
+      await storage.delete(oldPfpKey).catch(err => logger.warn({ err: err?.message }, 'Old student pfp deletion warning'));
+    }
+    if (newSigKey && oldSigKey && oldSigKey !== newSigKey) {
+      await storage.delete(oldSigKey).catch(err => logger.warn({ err: err?.message }, 'Old student signature deletion warning'));
+    }
 
     return apiResponse({ success: true, message: 'Student details updated successfully' });
   } catch (error) {
