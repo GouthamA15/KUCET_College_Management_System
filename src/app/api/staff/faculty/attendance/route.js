@@ -10,6 +10,12 @@ import {
 import { eq, and, asc, sql } from 'drizzle-orm';
 import { apiResponse, apiError, getAuthUser } from '@/lib/api-utils';
 import { isSemesterActive } from '@/lib/academic-utils';
+import {
+  acquireSlotSessionsForUpdate,
+  findConflictingSlotSession,
+  isDbLockOrConflictError
+} from '@/lib/attendance-concurrency';
+import { LabBatchAllocationService } from '@/services/academic/LabBatchAllocationService';
 import { Clock, getNow } from '@/lib/clock';
 import crypto from 'crypto';
 import { z } from 'zod';
@@ -29,6 +35,7 @@ export async function POST(request) {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       session: z.number().int().min(1).max(8),
       batch_number: z.preprocess(v => v !== undefined && v !== null ? Number(v) : 0, z.number().int().min(0).max(2).default(0)),
+      allocation_id: z.preprocess(v => v ? Number(v) : null, z.number().int().positive().optional().nullable()),
       topic_covered: z.string().trim().max(500).optional().nullable(),
       copied_from_session_id: z.preprocess(v => v ? Number(v) : null, z.number().int().positive().optional().nullable()),
       attendance_data: z.array(z.object({
@@ -38,7 +45,22 @@ export async function POST(request) {
     });
 
     const validatedData = attendanceSchema.parse(json);
-    const { assignment_id, date, session, batch_number = 0, topic_covered, copied_from_session_id, attendance_data } = validatedData;
+    const {
+      assignment_id,
+      date,
+      session,
+      batch_number = 0,
+      allocation_id: submittedAllocationId = null,
+      topic_covered,
+      copied_from_session_id,
+      attendance_data
+    } = validatedData;
+
+    if (new Set(attendance_data.map(item => Number(item.student_id))).size !== attendance_data.length) {
+      return apiError('Duplicate student_id values are not allowed in attendance_data.', 400, {
+        code: 'DUPLICATE_STUDENT_IDS'
+      });
+    }
 
     // 1. Verify assignment existence and get details
     const assignments = await db.select({
@@ -47,7 +69,8 @@ export async function POST(request) {
       branch: facultySubjectAssignments.branch,
       course_semester: facultySubjectAssignments.course_semester,
       academic_year: facultySubjectAssignments.academic_year,
-      faculty_id: facultySubjectAssignments.staff_account_id
+      faculty_id: facultySubjectAssignments.staff_account_id,
+      is_active: facultySubjectAssignments.is_active
     })
     .from(facultySubjectAssignments)
     .where(eq(facultySubjectAssignments.id, assignment_id))
@@ -58,6 +81,9 @@ export async function POST(request) {
     }
 
     const assignment = assignments[0];
+    if ((assignment.is_active === false || assignment.is_active === 0) && user.role !== 'admin') {
+      return apiError('Forbidden: This subject assignment is no longer active.', 403);
+    }
 
     // 2. Authorization logic (Primary Faculty, HOD, Substitute, or Admin)
     let isAuthorized = false;
@@ -113,6 +139,60 @@ export async function POST(request) {
       return apiError('Semester has ended. Attendance locked.', 403);
     }
 
+    // --- BATCH ALLOCATION & ROSTER MEMBERSHIP VERIFICATION ---
+    let resolvedAllocationId = null;
+    if (batch_number > 0) {
+      const { allocation: pubAlloc, studentIdSet } = await LabBatchAllocationService.getPublishedBatchStudentIds({
+        academicYear: academic_year,
+        branch,
+        semester: course_semester,
+        subjectCode: subject_code,
+        batchNumber: batch_number
+      });
+
+      if (!pubAlloc) {
+        return apiError(
+          `No published lab batch allocation exists for ${subject_code} (${branch} Sem ${course_semester}, ${academic_year}). Configure and publish Batch 1 & Batch 2 before taking batch attendance.`,
+          409,
+          { code: 'BATCH_ALLOCATION_REQUIRED' }
+        );
+      }
+
+      if (submittedAllocationId && Number(submittedAllocationId) !== Number(pubAlloc.id)) {
+        return apiError(
+          `Submitted allocation ID (${submittedAllocationId}) does not match the active published allocation (${pubAlloc.id}) for this period.`,
+          409,
+          { code: 'ALLOCATION_MISMATCH' }
+        );
+      }
+
+      const invalidStudents = attendance_data.filter(item => !studentIdSet.has(Number(item.student_id)));
+      if (invalidStudents.length > 0) {
+        return apiError(
+          `Forbidden: ${invalidStudents.length} submitted student(s) do not belong to Batch ${batch_number} in the published allocation for ${subject_code}.`,
+          403,
+          { code: 'BATCH_MEMBERSHIP_MISMATCH' }
+        );
+      }
+
+      resolvedAllocationId = pubAlloc.id;
+    } else if (typeof LabBatchAllocationService?.validateWholeClassSubmission === 'function') {
+      const wholeClassCheck = await LabBatchAllocationService.validateWholeClassSubmission({
+        academicYear: academic_year,
+        branch,
+        semester: course_semester,
+        subjectCode: subject_code,
+        submittedStudentIds: attendance_data.map(item => item.student_id)
+      });
+      if (wholeClassCheck && wholeClassCheck.valid === false) {
+        return apiError(
+          wholeClassCheck.message,
+          wholeClassCheck.statusCode || 400,
+          { code: wholeClassCheck.code || 'PARTIAL_WHOLE_CLASS_ROSTER' }
+        );
+      }
+    }
+
     // --- ACADEMIC CALENDAR & MAKEUP CLASS VALIDATION ---
     try {
       const { AttendanceService } = await import('@/services/AttendanceService');
@@ -152,21 +232,33 @@ export async function POST(request) {
     let savedTopic = cleanTopic;
 
     await db.transaction(async (tx) => {
-      // 1. Resolve or upsert the session metadata record atomically
-      const sessionRows = await tx.select({
-        id: attendanceSessions.id,
-        topic_covered: attendanceSessions.topic_covered
-      })
-      .from(attendanceSessions)
-      .where(and(
-        eq(attendanceSessions.assignment_id, targetAssignmentId),
-        eq(attendanceSessions.attendance_date, date),
-        eq(attendanceSessions.session_number, session),
-        eq(attendanceSessions.batch_number, batch_number || 0)
-      ))
-      .limit(1);
+      const slotRows = await acquireSlotSessionsForUpdate({
+        tx,
+        targetAssignmentId,
+        date,
+        sessionNumber: session
+      });
 
-      const existingSession = Array.isArray(sessionRows) ? sessionRows[0] : null;
+      const normBatch = batch_number || 0;
+      const conflictingScopeSession = findConflictingSlotSession(slotRows, normBatch);
+
+      if (conflictingScopeSession) {
+        const conflictBatch = Number(conflictingScopeSession.batch_number) || 0;
+        const conflictLabel = conflictBatch === 0 ? 'Whole Class' : `Batch ${conflictBatch}`;
+        const requestedLabel = normBatch === 0 ? 'Whole Class' : `Batch ${normBatch}`;
+        const conflictErr = new Error(
+          `Attendance scope conflict: Session S${session} on ${date} already has a submitted ${conflictLabel} record (#${conflictingScopeSession.id}). Saving ${requestedLabel} in the same date & session slot would overwrite student session links. Use ${conflictLabel} or select another session slot.`
+        );
+        conflictErr.statusCode = 409;
+        conflictErr.code = 'ATTENDANCE_SCOPE_CONFLICT';
+        throw conflictErr;
+      }
+
+      const existingSession = slotRows.find((r) =>
+        r?.batch_number === undefined || r?.batch_number === null
+          ? true
+          : (Number(r.batch_number) || 0) === normBatch
+      ) || null;
       const topicToPersist = cleanTopic || existingSession?.topic_covered || null;
       savedTopic = topicToPersist;
 
@@ -176,6 +268,7 @@ export async function POST(request) {
           .set({
             submitted_at: submissionTime,
             is_active: false,
+            ...(resolvedAllocationId ? { allocation_id: resolvedAllocationId } : {}),
             total_students: totalStudents,
             present_count: presentCount,
             absent_count: absentCount,
@@ -188,6 +281,7 @@ export async function POST(request) {
           attendance_date: date,
           session_number: session,
           batch_number: batch_number || 0,
+          allocation_id: resolvedAllocationId,
           faculty_id: user.id,
           submitted_at: submissionTime,
           is_active: false,
@@ -241,6 +335,7 @@ export async function POST(request) {
           assignmentId: assignment_id,
           date,
           sessionNumber: session,
+          ...(batch_number > 0 ? { batchNumber: batch_number } : {}),
           topicCovered: cleanTopic,
           user
         });
@@ -283,6 +378,16 @@ export async function POST(request) {
     if (error instanceof z.ZodError) {
       return apiError(error.errors?.[0]?.message || 'Invalid input data', 400);
     }
+    if (error?.statusCode && error?.code) {
+      return apiError(error.message, error.statusCode, { code: error.code });
+    }
+    if (isDbLockOrConflictError(error)) {
+      return apiError(
+        'Concurrent attendance save conflict in this session slot. Please retry.',
+        409,
+        { code: 'CONCURRENT_ATTENDANCE_CONFLICT' }
+      );
+    }
     logger.error('Attendance Update Error:', error);
     return apiError('Internal Server Error', 500);
   }
@@ -299,21 +404,28 @@ export async function DELETE(request) {
     const assignment_id_raw = searchParams.get('assignment_id');
     const date = searchParams.get('date');
     const session_raw = searchParams.get('session');
+    const batch_raw = searchParams.get('batch');
+
+    if (batch_raw === null || batch_raw === '') {
+      return apiError('Missing batch query parameter. Specify batch=0 (Whole Class), batch=1, or batch=2.', 400, { code: 'BATCH_PARAM_REQUIRED' });
+    }
 
     // --- ZERO TRUST VALIDATION (Query Params) ---
     const deleteSchema = z.object({
       assignment_id: z.preprocess(v => Number(v), z.number().int().positive()),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      session: z.preprocess(v => Number(v), z.number().int().min(1).max(8))
+      session: z.preprocess(v => Number(v), z.number().int().min(1).max(8)),
+      batch: z.preprocess(v => Number(v), z.number().int().min(0).max(2))
     });
 
     const validatedData = deleteSchema.parse({
       assignment_id: assignment_id_raw,
       date,
-      session: session_raw
+      session: session_raw,
+      batch: batch_raw
     });
 
-    const { assignment_id, session } = validatedData;
+    const { assignment_id, session, batch } = validatedData;
 
     // 1. Verify assignment existence and get details
     const assignments = await db.select({
@@ -321,7 +433,8 @@ export async function DELETE(request) {
       branch: facultySubjectAssignments.branch,
       course_semester: facultySubjectAssignments.course_semester,
       academic_year: facultySubjectAssignments.academic_year,
-      faculty_id: facultySubjectAssignments.staff_account_id
+      faculty_id: facultySubjectAssignments.staff_account_id,
+      is_active: facultySubjectAssignments.is_active
     })
     .from(facultySubjectAssignments)
     .where(eq(facultySubjectAssignments.id, assignment_id))
@@ -332,14 +445,20 @@ export async function DELETE(request) {
     }
 
     const assignment = assignments[0];
+    if ((assignment.is_active === false || assignment.is_active === 0) && user.role !== 'admin') {
+      return apiError('Forbidden: This subject assignment is no longer active.', 403);
+    }
 
-    // 2. Authorization logic (Primary Faculty, HOD, or Substitute)
+    // 2. Authorization logic (Primary Faculty, HOD/Principal, Substitute, or Admin)
     let isAuthorized = false;
 
-    if (assignment.faculty_id === user.id) {
+    if (assignment.faculty_id === user.id || user.role === 'admin') {
       isAuthorized = true;
-    } else if (user.is_hod && user.branch === assignment.branch) {
-      isAuthorized = true;
+    } else if (user.is_principal || user.is_hod) {
+      const authorizedBranches = user.authorized_branches || (user.branch ? [user.branch] : []);
+      if (authorizedBranches.includes(assignment.branch) || user.branch === assignment.branch) {
+        isAuthorized = true;
+      }
     } else {
       // Check for active substitution on this date
       const substitution = await db.select()
@@ -384,30 +503,68 @@ export async function DELETE(request) {
     }
 
     await db.transaction(async (tx) => {
-      const existingRows = await tx
-        .select({ student_id: studentAttendance.student_id })
-        .from(studentAttendance)
-        .where(and(
-          eq(studentAttendance.assignment_id, targetAssignmentId),
-          eq(studentAttendance.date, date),
-          eq(studentAttendance.session, session)
-        ));
-
-      await tx.delete(studentAttendance)
-        .where(and(
-          eq(studentAttendance.assignment_id, targetAssignmentId),
-          eq(studentAttendance.date, date),
-          eq(studentAttendance.session, session)
-        ));
-
-      // Reset submitted_at in attendanceSessions
-      await tx.update(attendanceSessions)
-        .set({ submitted_at: null })
+      const targetQuery = tx.select({ id: attendanceSessions.id })
+        .from(attendanceSessions)
         .where(and(
           eq(attendanceSessions.assignment_id, targetAssignmentId),
           eq(attendanceSessions.attendance_date, date),
-          eq(attendanceSessions.session_number, session)
-        ));
+          eq(attendanceSessions.session_number, session),
+          eq(attendanceSessions.batch_number, batch)
+        ))
+        .limit(1);
+      const targetSessions = typeof targetQuery?.for === 'function' ? await targetQuery.for('update') : await targetQuery;
+
+      const targetSession = targetSessions[0] || null;
+      let existingRows = [];
+
+      if (targetSession) {
+        existingRows = await tx
+          .select({ student_id: studentAttendance.student_id })
+          .from(studentAttendance)
+          .where(eq(studentAttendance.session_id, targetSession.id));
+
+        await tx.delete(studentAttendance)
+          .where(eq(studentAttendance.session_id, targetSession.id));
+
+        await tx.update(attendanceSessions)
+          .set({
+            submitted_at: null,
+            is_active: false,
+            total_students: 0,
+            present_count: 0,
+            absent_count: 0
+          })
+          .where(eq(attendanceSessions.id, targetSession.id));
+      } else if (batch === 0) {
+        // Legacy fallback ONLY when batch=0 and no batch-specific sessions exist for that slot
+        const otherBatchSessions = await tx.select({ id: attendanceSessions.id })
+          .from(attendanceSessions)
+          .where(and(
+            eq(attendanceSessions.assignment_id, targetAssignmentId),
+            eq(attendanceSessions.attendance_date, date),
+            eq(attendanceSessions.session_number, session),
+            sql`${attendanceSessions.batch_number} > 0`
+          ))
+          .limit(1);
+
+        if (otherBatchSessions.length === 0) {
+          existingRows = await tx
+            .select({ student_id: studentAttendance.student_id })
+            .from(studentAttendance)
+            .where(and(
+              eq(studentAttendance.assignment_id, targetAssignmentId),
+              eq(studentAttendance.date, date),
+              eq(studentAttendance.session, session)
+            ));
+
+          await tx.delete(studentAttendance)
+            .where(and(
+              eq(studentAttendance.assignment_id, targetAssignmentId),
+              eq(studentAttendance.date, date),
+              eq(studentAttendance.session, session)
+            ));
+        }
+      }
 
       if (existingRows?.length > 0) {
         const { UnifiedAttendanceRepository } = await import('@/services/attendance/UnifiedAttendanceRepository');
@@ -422,6 +579,13 @@ export async function DELETE(request) {
   } catch (error) {
     if (error instanceof z.ZodError) {
       return apiError(error.errors?.[0]?.message || 'Invalid input data', 400);
+    }
+    if (isDbLockOrConflictError(error)) {
+      return apiError(
+        'Concurrent attendance deletion conflict in this session slot. Please retry.',
+        409,
+        { code: 'CONCURRENT_ATTENDANCE_CONFLICT' }
+      );
     }
     logger.error('Attendance Delete Error:', error);
     return apiError('Internal Server Error', 500);

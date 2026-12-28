@@ -62,9 +62,35 @@ export async function POST(req) {
           }
         });
 
-        if (!student || !student.is_email_verified || !student.password_hash || student.student_status === 'DISCONTINUED') {
+        if (!student || !student.is_email_verified || !student.email || student.student_status === 'DISCONTINUED') {
           return { eligible: false };
         }
+
+        // Distinguish Initial Password Setup (verified email, never created a password)
+        // from Forgot Password (existing permanent password).
+        if (!student.password_hash) {
+          return {
+            eligible: true,
+            email: student.email,
+            customSubject: 'Complete Your KUCET Account Setup — Set Permanent Password',
+            customTitle: 'Initial Password Setup',
+            customActionLabel: 'Set Permanent Password',
+            customBodyHtml: `
+              <p>Dear Student,</p>
+              <p>Your institutional email is verified, and your KUCET College Portal account is ready for permanent password setup.</p>
+              <p>Please use the button below to create your permanent password and complete your account onboarding.</p>
+            `,
+            customBodyTextBuilder: (setupLink) => `Dear Student,
+
+Your institutional email is verified, and your KUCET College Portal account is ready for permanent password setup.
+Please use the link below to create your permanent password and complete your account onboarding:
+
+${setupLink}
+
+If you did not initiate this request, please ignore this email or contact the administration immediately.`
+          };
+        }
+
         return { eligible: true, email: student.email };
       },
       subject: 'KUCET Password Reset Request',

@@ -1,24 +1,30 @@
 import { db } from '@/db';
-import { 
-  staffRegistrationRequests, 
-  staffAccounts, 
-  staffAccountRoles, 
+import {
+  staffRegistrationRequests,
+  staffAccounts,
+  staffAccountRoles,
   staffRoles,
-  staffAcademicAffiliations, 
-  staffAccountActivationTokens,
-  auditLogs
+  staffAcademicAffiliations,
+  staffOnboardingEmailJobs,
+  auditLogs,
 } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { wrapHandler, apiError } from '@/lib/api-utils';
 import crypto from 'crypto';
-import { sendInstitutionalEmail, getBaseUrl } from '@/lib/email';
-import { EMAIL_CATEGORIES } from '@/lib/email-categories';
+import bcrypt from 'bcrypt';
+import {
+  generateInitialPassword,
+  encryptTemporaryPassword,
+  StaffOnboardingDeliveryService,
+  MAX_DELIVERY_ATTEMPTS,
+} from '@/services/identity/StaffOnboardingDeliveryService';
 import logger from '@/lib/logger';
+
+const SALT_ROUNDS = 12;
 
 export const POST = wrapHandler({
   auth: 'admin',
   handler: async (req, { user, context }) => {
-    // Resolve ID from route params or fallback to URL splitting
     const params = await context?.params;
     let requestId = parseInt(params?.id, 10);
     if (isNaN(requestId)) {
@@ -35,8 +41,14 @@ export const POST = wrapHandler({
     }
 
     const adminId = user?.id || user?.adminId;
+    const ipAddress = context?.ip || '127.0.0.1';
 
-    // Use transaction
+    // Generate cryptographically secure initial password & hash BEFORE DB transaction
+    // so the transaction stays short and holds locks minimally.
+    const initialPassword = generateInitialPassword();
+    const passwordHash = await bcrypt.hash(initialPassword, SALT_ROUNDS);
+    const encryptedPassword = encryptTemporaryPassword(initialPassword);
+
     const result = await db.transaction(async (tx) => {
       // 1. Lock/read registration request
       const [request] = await tx
@@ -46,26 +58,41 @@ export const POST = wrapHandler({
         .for('update');
 
       if (!request) {
-        throw new Error('Registration request not found');
+        throw Object.assign(new Error('Registration request not found'), { statusCode: 404 });
       }
 
-      // 2. Verify status and email
+      // 2. Verify status and email verification
       if (request.status !== 'PENDING') {
-        throw new Error(`Request has already been processed (Current status: ${request.status})`);
+        throw Object.assign(
+          new Error(`Request has already been processed (Current status: ${request.status})`),
+          { statusCode: 409 }
+        );
       }
 
       if (!request.email_verified_at) {
-        throw new Error('Cannot approve: Email has not been verified');
+        throw Object.assign(new Error('Cannot approve: Email has not been verified'), { statusCode: 400 });
       }
 
-      // 3. Generate unique employee ID
+      // 3. Guard against duplicate staff account
+      const [existingStaff] = await tx
+        .select({ id: staffAccounts.id })
+        .from(staffAccounts)
+        .where(eq(staffAccounts.email, request.email))
+        .limit(1);
+
+      if (existingStaff) {
+        throw Object.assign(new Error('A staff account already exists for this email.'), { statusCode: 409 });
+      }
+
+      // 4. Generate unique employee ID
       const employeeId = `KU-${crypto.randomBytes(3).toString('hex').toUpperCase()}-${Date.now().toString().slice(-4)}`;
 
-      // 4. Create staff_accounts row
+      // 5. Create staff_accounts row as PENDING_ACTIVATION (becomes ACTIVE only after email succeeds)
       const [insertAccountRes] = await tx.insert(staffAccounts).values({
         name: request.name,
         email: request.email,
         employee_id: employeeId,
+        password_hash: passwordHash,
         staff_category: request.staff_category,
         designation: request.designation,
         address: request.address,
@@ -77,6 +104,7 @@ export const POST = wrapHandler({
 
       const newAccountId = insertAccountRes.insertId;
 
+      // 6. Assign role
       const roleToAssign = request.requested_role;
       const [roleRecord] = await tx
         .select()
@@ -84,7 +112,10 @@ export const POST = wrapHandler({
         .where(eq(staffRoles.role_code, roleToAssign));
 
       if (!roleRecord) {
-        throw new Error(`Requested role '${roleToAssign}' does not exist in the system.`);
+        throw Object.assign(
+          new Error(`Requested role '${roleToAssign}' does not exist in the system.`),
+          { statusCode: 400 }
+        );
       }
 
       await tx.insert(staffAccountRoles).values({
@@ -93,19 +124,19 @@ export const POST = wrapHandler({
         assigned_by: adminId,
       });
 
-      // 6. If FACULTY: create staff_academic_affiliations rows
+      // 7. If FACULTY: create staff_academic_affiliations rows
       if (request.staff_category === 'FACULTY' && request.academic_affiliations) {
         let affiliations;
         try {
-          affiliations = typeof request.academic_affiliations === 'string' 
-            ? JSON.parse(request.academic_affiliations) 
+          affiliations = typeof request.academic_affiliations === 'string'
+            ? JSON.parse(request.academic_affiliations)
             : request.academic_affiliations;
         } catch {
-          throw new Error('Invalid academic affiliations JSON format');
+          throw Object.assign(new Error('Invalid academic affiliations JSON format'), { statusCode: 400 });
         }
 
         const { academicDepartments, academicPrograms } = await import('@/db/schema');
-        
+
         for (const affil of affiliations) {
           if (!affil.department_code) continue;
 
@@ -118,7 +149,7 @@ export const POST = wrapHandler({
             const [dRes] = await tx.insert(academicDepartments).values({
               department_code: affil.department_code,
               department_name: affil.department_code,
-              is_active: true
+              is_active: true,
             });
             dept = { id: dRes.insertId };
           }
@@ -129,13 +160,13 @@ export const POST = wrapHandler({
                 .select({ id: academicPrograms.id })
                 .from(academicPrograms)
                 .where(eq(academicPrograms.program_code, pCode));
-              
+
               if (!prog) {
                 const [pRes] = await tx.insert(academicPrograms).values({
                   department_id: dept.id,
                   program_code: pCode,
                   program_name: pCode,
-                  is_active: true
+                  is_active: true,
                 });
                 prog = { id: pRes.insertId };
               }
@@ -156,29 +187,33 @@ export const POST = wrapHandler({
         }
       }
 
-      // 7. Mark registration request APPROVED
+      // 8. Mark registration request APPROVED
       await tx.update(staffRegistrationRequests)
         .set({
           status: 'APPROVED',
           processed_at: new Date(),
-          processed_by_admin_id: adminId
+          processed_by_admin_id: adminId,
         })
         .where(eq(staffRegistrationRequests.id, requestId));
 
-      // 8. Create activation token
-      const rawToken = crypto.randomBytes(32).toString('hex');
-      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-      
-      const expiresAt = new Date();
-      expiresAt.setHours(expiresAt.getHours() + 48); // 48 hours
-
-      await tx.insert(staffAccountActivationTokens).values({
+      // 9. Enqueue encrypted initial-password email delivery job
+      const [jobInsert] = await tx.insert(staffOnboardingEmailJobs).values({
+        registration_request_id: requestId,
         staff_account_id: newAccountId,
-        token_hash: tokenHash,
-        expires_at: expiresAt,
+        job_type: 'APPROVAL_CREDENTIALS',
+        recipient_email: request.email,
+        recipient_name: request.name,
+        employee_id: employeeId,
+        assigned_role: roleToAssign,
+        encrypted_password: encryptedPassword,
+        status: 'PENDING',
+        attempt_count: 0,
+        max_attempts: MAX_DELIVERY_ATTEMPTS,
       });
 
-      // 9. Create audit log
+      const jobId = jobInsert.insertId;
+
+      // 10. Create audit logs (NEVER include password or encrypted payload)
       await tx.insert(auditLogs).values({
         user_id: adminId,
         user_type: 'admin',
@@ -188,41 +223,53 @@ export const POST = wrapHandler({
         payload_after: {
           new_staff_id: newAccountId,
           employee_id: employeeId,
-          role: roleToAssign
+          role: roleToAssign,
+          email_job_id: jobId,
         },
-        ip_address: context?.ip || '127.0.0.1'
+        ip_address: ipAddress,
       });
-      
+
       await tx.insert(auditLogs).values({
         user_id: adminId,
         user_type: 'admin',
         action: 'STAFF_ACCOUNT_CREATED',
         target_type: 'staff_accounts',
         target_id: String(newAccountId),
-        payload_after: { employee_id: employeeId },
-        ip_address: context?.ip || '127.0.0.1'
+        payload_after: {
+          employee_id: employeeId,
+          account_status: 'PENDING_ACTIVATION',
+        },
+        ip_address: ipAddress,
       });
 
       return {
         requestId,
         newAccountId,
+        jobId,
         email: request.email,
         name: request.name,
-        employeeId: employeeId,
+        employeeId,
         role: roleToAssign,
-        staffCategory: request.staff_category,
-        branches: request.staff_category === 'FACULTY' && request.academic_affiliations ? 
-          (() => {
-            try {
-              const aff = typeof request.academic_affiliations === 'string' ? JSON.parse(request.academic_affiliations) : request.academic_affiliations;
-              return Array.isArray(aff) ? aff.map(a => a.department_code) : [];
-            } catch { return []; }
-          })() : [],
-        rawToken // pass out of tx to send email
+        branches: request.staff_category === 'FACULTY' && request.academic_affiliations
+          ? (() => {
+              try {
+                const aff = typeof request.academic_affiliations === 'string'
+                  ? JSON.parse(request.academic_affiliations)
+                  : request.academic_affiliations;
+                return Array.isArray(aff) ? aff.map((a) => a.department_code) : [];
+              } catch {
+                return [];
+              }
+            })()
+          : [],
       };
     });
 
-    // Realtime Broadcasts after transaction successfully committed
+    // 11. Attempt immediate delivery via email provider; activates account ONLY on `{ success: true }`
+    const delivery = await StaffOnboardingDeliveryService.attemptJobDelivery(result.jobId, { ipAddress });
+    const finalAccountStatus = delivery.success ? 'ACTIVE' : 'PENDING_ACTIVATION';
+
+    // Realtime Broadcasts after commit & delivery attempt
     try {
       const { broadcastUpdate } = await import('@/lib/sse');
       let mappedRole = 'faculty';
@@ -232,10 +279,12 @@ export const POST = wrapHandler({
       await broadcastUpdate('STAFF_REGISTRATION_APPROVED', {
         id: result.requestId,
         status: 'APPROVED',
-        account_status: 'PENDING_ACTIVATION',
+        account_status: finalAccountStatus,
         new_staff_id: result.newAccountId,
         employee_id: result.employeeId,
-        processed_at: new Date().toISOString()
+        delivery_status: delivery.status,
+        delivery_last_error: delivery.error || null,
+        processed_at: new Date().toISOString(),
       });
 
       await broadcastUpdate('STAFF_CREATED', {
@@ -245,44 +294,39 @@ export const POST = wrapHandler({
         employee_id: result.employeeId,
         roles: [mappedRole],
         branches: result.branches || [],
-        is_active: false, // PENDING_ACTIVATION
+        is_active: delivery.success,
         is_hod: false,
         created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
+        updated_at: new Date().toISOString(),
       });
     } catch (_e) {
       // Non-blocking
     }
 
-    // 10. Send Activation Email (after transaction commits)
-    const baseUrl = getBaseUrl();
-    const activationLink = `${baseUrl}/register/staff/activate?token=${result.rawToken}`;
-
-    try {
-      await sendInstitutionalEmail({
-        to: result.email,
-        subject: 'KUCET Staff Account Activation',
-        title: 'Account Activation',
-        bodyHtml: `<p>Welcome to KUCET, <strong>${result.name}</strong>.</p>
-                   <p>Your staff registration has been approved. Please activate your account and set up your password.</p>`,
-        infoRows: [
-          { label: 'Employee ID', value: result.employeeId },
-          { label: 'Assigned Role', value: result.role }
-        ],
-        action: {
-          url: activationLink,
-          label: 'Activate Account',
-          expiresIn: '48 hours'
-        },
-        category: EMAIL_CATEGORIES.STAFF_ONBOARDING,
-      });
-      logger.info({ email: result.email }, '[STAFF_APPROVAL] Activation email sent successfully');
-    } catch (err) {
-      logger.error({ email: result.email, err }, '[STAFF_APPROVAL] Failed to send activation email. The account was still created.');
-      // Do not roll back, just indicate email failure
-      return { success: true, message: 'Approved, but activation email failed to send.' };
+    if (!delivery.success) {
+      logger.warn(
+        { requestId: result.requestId, jobId: result.jobId, status: delivery.status },
+        '[STAFF_APPROVAL] Approved request, but initial password email failed; account kept inactive'
+      );
+      return {
+        success: true,
+        emailSent: false,
+        accountStatus: finalAccountStatus,
+        deliveryStatus: delivery.status,
+        nextRetryAt: delivery.nextRetryAt || null,
+        message: 'Staff request approved, but email delivery failed. Account remains inactive and automatic retry is scheduled.',
+      };
     }
 
-    return { success: true, message: 'Request approved and activation email sent.' };
-  }
+    return {
+      success: true,
+      emailSent: true,
+      suppressed: Boolean(delivery.suppressed),
+      accountStatus: finalAccountStatus,
+      deliveryStatus: delivery.status,
+      message: delivery.suppressed
+        ? 'Request approved and account activated (email delivery suppressed by non-production environment policy).'
+        : 'Request approved, initial password email delivered, and account activated.',
+    };
+  },
 });

@@ -10,6 +10,7 @@ import {
 } from '@/db/schema';
 import { eq, or, like, desc } from 'drizzle-orm';
 import { decrypt } from '@/lib/encryption';
+import { branchCodes } from '@/lib/rollNumber';
 import { getPermanentAddressFromDetails, getContactAddressFromDetails } from '@/lib/address-utils';
 import { getStorageProvider } from '@/lib/providers/storage/factory';
 
@@ -87,9 +88,23 @@ export class StudentService {
       throw new Error('Year and branch are required');
     }
 
-    const yearShort = year.slice(-2);
-    const regularRollPattern = `${yearShort}567T${branch}%`;
-    const lateralRollPattern = `${yearShort}567${branch}%L`;
+    const startYearStr = String(year).trim().split('-')[0];
+    const startYearInt = parseInt(startYearStr, 10);
+    if (!Number.isInteger(startYearInt)) {
+      throw new Error('Invalid academic year');
+    }
+
+    // Handle 99 -> 00 century wrap cleanly
+    const regularYearShort = String(startYearInt % 100).padStart(2, '0');
+    const lateralYearShort = String((startYearInt + 1) % 100).padStart(2, '0');
+
+    const rawBranch = String(branch).trim().toUpperCase();
+    const branchCode = /^\d{2}$/.test(rawBranch)
+      ? rawBranch
+      : (Object.keys(branchCodes).find(k => String(branchCodes[k]).toUpperCase() === rawBranch) || rawBranch);
+
+    const regularRollPattern = `${regularYearShort}567T${branchCode}__`;
+    const lateralRollPattern = `${lateralYearShort}567${branchCode}__L`;
 
     return await db.select()
       .from(studentsTable)

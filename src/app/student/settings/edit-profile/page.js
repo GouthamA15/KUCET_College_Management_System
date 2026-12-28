@@ -11,6 +11,7 @@ import { Info, X, Camera, UploadCloud, FileText } from 'lucide-react';
 import UploadWarningModal from '@/components/student/UploadWarningModal';
 import { validateStudentPhotoFile } from '@/components/admission/StudentPhotoGuidance';
 import { validateStudentSignatureFile } from '@/components/admission/StudentSignatureGuidance';
+import TransparentSignaturePreview from '@/components/ui/TransparentSignaturePreview';
 
 export default function EditProfilePage() {
   const { studentData, loading: contextLoading, profileDetails, refreshProfile } = useStudent();
@@ -26,6 +27,7 @@ export default function EditProfilePage() {
   const [pfpDataUrl, setPfpDataUrl] = useState(null);
   const [currentPfp, setCurrentPfp] = useState(null);
   const [signatureDataUrl, setSignatureDataUrl] = useState(null);
+  const [sigManuallyRotated, setSigManuallyRotated] = useState(false);
   const [currentSignature, setCurrentSignature] = useState(null);
   const [proofDataUrl, setProofDataUrl] = useState(null);
   
@@ -246,7 +248,12 @@ export default function EditProfilePage() {
         });
         
         const resData = await res.json();
-        if (!res.ok) throw new Error(resData.error || 'Submission failed');
+        if (!res.ok) {
+          const detailMsg = Array.isArray(resData.issues) && resData.issues.length > 0
+            ? resData.issues.map(i => i.message).filter(Boolean).join(' ')
+            : null;
+          throw new Error(detailMsg || resData.error || 'Submission failed');
+        }
         
         setPfpDataUrl(null);
         setSignatureDataUrl(null);
@@ -326,6 +333,7 @@ export default function EditProfilePage() {
 
       const reader = new FileReader();
       reader.onload = () => {
+        setSigManuallyRotated(false);
         setSignatureDataUrl(reader.result);
       };
       reader.readAsDataURL(processedFile);
@@ -574,6 +582,24 @@ export default function EditProfilePage() {
                     >
                       Change Photo
                     </button>
+                    {pfpDataUrl && pfpDataUrl !== 'REMOVE' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const { rotateImageDataUrl } = await import('@/lib/image-compressor');
+                            const rotated = await rotateImageDataUrl(pfpDataUrl, 90);
+                            setPfpDataUrl(rotated);
+                            toast.success('Photo rotated 90°.');
+                          } catch (_err) {
+                            toast.error('Could not rotate photo.');
+                          }
+                        }}
+                        className="text-xs font-medium text-slate-700 border border-slate-200 rounded-md px-3 py-1.5 hover:bg-slate-50 transition-colors flex-1 md:w-full"
+                      >
+                        ↻ Rotate 90°
+                      </button>
+                    )}
                     {(displayedPhoto || currentPfp) && pfpDataUrl !== 'REMOVE' && (
                       <button 
                         onClick={() => setPfpDataUrl('REMOVE')}
@@ -595,7 +621,14 @@ export default function EditProfilePage() {
                   onClick={handleSignatureClick}
                 >
                   {displayedSignature ? (
-                    <Image unoptimized src={displayedSignature} alt="Signature" width={200} height={80} className="object-contain w-full h-full p-2" />
+                    <TransparentSignaturePreview
+                      src={displayedSignature}
+                      alt="Signature"
+                      width={200}
+                      height={80}
+                      className="object-contain w-full h-full p-2"
+                      disableAutoRotate={sigManuallyRotated}
+                    />
                   ) : (
                     <>
                       <UploadCloud size={20} className="text-gray-400 mb-1" />
@@ -603,6 +636,25 @@ export default function EditProfilePage() {
                     </>
                   )}
                 </div>
+                {!isPending && signatureDataUrl && signatureDataUrl !== 'REMOVE' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const { rotateImageDataUrl } = await import('@/lib/image-compressor');
+                        const rotated = await rotateImageDataUrl(signatureDataUrl, 90);
+                        setSigManuallyRotated(true);
+                        setSignatureDataUrl(rotated);
+                        toast.success('Signature rotated 90°.');
+                      } catch (_err) {
+                        toast.error('Could not rotate signature.');
+                      }
+                    }}
+                    className="mt-2 w-full text-xs font-medium text-slate-700 border border-slate-200 rounded-md px-3 py-1.5 hover:bg-slate-50 transition-colors"
+                  >
+                    ↻ Rotate 90°
+                  </button>
+                )}
                 {!isPending && <input ref={signatureInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/jpg" className="hidden" onChange={(e) => onFileSelect(e.target.files[0], 'sig')} />}
               </div>
 

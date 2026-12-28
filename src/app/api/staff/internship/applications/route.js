@@ -4,24 +4,24 @@ import logger from '@/lib/logger';
 
 export async function GET(req) {
   try {
-    const user = await getAuthUser('internship_coordinator');
+    const user = await getAuthUser('internship_coordinator_read');
     if (!user) {
-      return apiError('Forbidden: Access restricted to the designated Internship Coordinator or Administrator', 403);
+      return apiError('Forbidden: Access restricted to the designated Internship Coordinator, Principal (read-only), or Administrator', 403);
     }
 
     const { searchParams } = new URL(req.url);
-    const page = searchParams.get('page') || 1;
-    const limit = searchParams.get('limit') || 20;
-    const queueType = searchParams.get('queue') || 'ALL'; // 'INTERNAL_APPLICATIONS' | 'EXTERNAL_REGISTRATIONS' | 'PENDING_COMPLETIONS' | 'ACTION_REQUIRED' | 'ALL'
+    const page = Math.max(1, Number(searchParams.get('page')) || 1);
+    const limit = Math.min(100, Math.max(1, Number(searchParams.get('limit')) || 20));
+    const queue = searchParams.get('queue') || 'ALL';
     const branch = searchParams.get('branch') || 'ALL';
     const academicYear = searchParams.get('academicYear') || 'ALL';
     const status = searchParams.get('status') || 'ALL';
     const search = searchParams.get('search') || '';
 
-    const result = await StudentInternshipService.getCoordinatorApplicationsQueue({
+    const result = await StudentInternshipService.getApplicationsQueue({
       page,
       limit,
-      queueType,
+      queue,
       branch,
       academicYear,
       status,
@@ -34,6 +34,6 @@ export async function GET(req) {
     });
   } catch (err) {
     logger.error({ err: err.message }, '[GET_COORDINATOR_APPLICATIONS_ERROR]');
-    return apiError(err.message, 500);
+    return apiError('Failed to fetch internship applications queue', 500);
   }
 }

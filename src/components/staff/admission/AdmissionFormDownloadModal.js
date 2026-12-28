@@ -13,18 +13,40 @@ export default function AdmissionFormDownloadModal({ isOpen, onClose, initialStu
   const handleDownload = async (format = 'pdf') => {
     try {
       setIsDownloading(true);
+      const normalizedRoll = mode === 'prefill' ? rollNo.trim().toUpperCase() : '';
       const queryParams = new URLSearchParams();
-      if (mode === 'prefill' && rollNo.trim()) {
-        queryParams.set('roll_no', rollNo.trim().toUpperCase());
+      if (normalizedRoll) {
+        queryParams.set('roll_no', normalizedRoll);
       }
 
       const queryString = queryParams.toString();
       const endpoint = `/api/staff/admission/admission-form/${format}${queryString ? `?${queryString}` : ''}`;
+      const fallbackFilename = `kucet_admission_form_${normalizedRoll || 'blank'}.${format}`;
 
-      // Trigger browser download via anchor
+      if (format === 'pdf') {
+        const res = await fetch(endpoint, { method: 'GET' });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          toast.error(errData.error || `Failed to generate ${format.toUpperCase()} admission form.`);
+          return;
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fallbackFilename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast.success('PDF Admission Form downloaded.');
+        return;
+      }
+
+      // Preserve existing Word (.docx) download behavior
       const link = document.createElement('a');
       link.href = endpoint;
-      link.download = `kucet_admission_form_${mode === 'prefill' && rollNo ? rollNo.trim().toUpperCase() : 'blank'}.${format}`;
+      link.download = fallbackFilename;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -32,7 +54,7 @@ export default function AdmissionFormDownloadModal({ isOpen, onClose, initialStu
       toast.success(`Downloading ${format.toUpperCase()} Admission Form...`);
     } catch (err) {
       console.error(err);
-      toast.error('Failed to initiate download');
+      toast.error(err.message || 'Failed to initiate download');
     } finally {
       setIsDownloading(false);
     }

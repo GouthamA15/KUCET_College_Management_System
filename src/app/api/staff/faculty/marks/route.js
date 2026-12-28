@@ -13,6 +13,7 @@ import { apiResponse, apiError, getAuthUser, logAudit } from '@/lib/api-utils';
 import { isSemesterActive, resolveCanonicalSubjectType } from '@/lib/academic-utils';
 import { getTheoryPattern, validateTheoryMarks } from '@/lib/evaluation-utils';
 import { branchCodes } from '@/lib/rollNumber';
+import { buildBranchRollCondition, buildStudyYearCondition } from '@/lib/cohort-sql';
 import { FacultyService } from '@/services/FacultyService';
 import { _internalMarksSchema } from '@/lib/validations/staff';
 import { z } from 'zod';
@@ -119,18 +120,9 @@ export async function GET(request) {
       return apiError('Invalid branch in assignment', 400);
     }
 
-    const studentConditions = [
-      like(studentsTable.roll_no, `%567T${branchCode}%`),
-      like(studentsTable.roll_no, `%567${branchCode}%L`)
-    ];
+    const studentConditions = [buildBranchRollCondition(studentsTable, branchCode)];
 
-    const dynamicYearCondition = sql`CASE
-        WHEN ${studentsTable.roll_no} LIKE '%T%' THEN
-          (${startYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 1) - ${studentsTable.academic_offset_years}
-        WHEN ${studentsTable.roll_no} LIKE '%L' THEN
-          (${startYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 2) - ${studentsTable.academic_offset_years}
-        ELSE 0
-      END = ${studyingYear}`;
+    const dynamicYearCondition = buildStudyYearCondition(studentsTable, startYear, studyingYear);
 
     const students = await db.select({
       id: studentsTable.id,

@@ -141,8 +141,19 @@ export class PushNotificationService {
       return { success: false, error: vapidError.message };
     }
 
-    // Normalize recipient user IDs
-    const userIds = recipients.map((r) => String(typeof r === 'object' && r ? (r.userId || r.id || r.user_id) : r)).filter(Boolean);
+    // Normalize recipient user IDs and optional user_type filters (prevents cross-role leakage when student.id === staff.id)
+    const normalizedRecipients = recipients
+      .map((r) => {
+        if (typeof r === 'object' && r) {
+          const id = r.userId || r.id || r.user_id;
+          const type = r.userType || r.user_type || null;
+          return id ? { id: String(id), type: type ? String(type).toLowerCase() : null } : null;
+        }
+        return r ? { id: String(r), type: null } : null;
+      })
+      .filter(Boolean);
+
+    const userIds = Array.from(new Set(normalizedRecipients.map((r) => r.id)));
 
     if (userIds.length === 0) {
       return { success: true, sentCount: 0 };
@@ -154,6 +165,31 @@ export class PushNotificationService {
       subscriptions = await db.select()
         .from(pushSubscriptions)
         .where(inArray(pushSubscriptions.user_id, userIds));
+
+      // Enforce per-recipient user_type matching when specified by caller
+      const allowedPairs = new Set(
+        normalizedRecipients
+          .filter((r) => r.type)
+          .map((r) => `${r.id}:${r.type}`)
+      );
+      const untypedIds = new Set(
+        normalizedRecipients
+          .filter((r) => !r.type)
+          .map((r) => r.id)
+      );
+      if (allowedPairs.size > 0) {
+        subscriptions = subscriptions.filter((sub) => {
+          const subId = String(sub.user_id);
+          const subType = String(sub.user_type || '').toLowerCase();
+          if (untypedIds.has(subId)) return true;
+          if (allowedPairs.has(`${subId}:${subType}`)) return true;
+          // Treat 'faculty' and 'hod' as compatible with 'staff' subscriptions
+          if (subType === 'faculty' || subType === 'hod') {
+            return allowedPairs.has(`${subId}:staff`);
+          }
+          return false;
+        });
+      }
     } catch (dbErr) {
       logger.error({ err: dbErr }, '[PushNotificationService] Failed querying subscriptions');
       return { success: false, error: dbErr.message };

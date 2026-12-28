@@ -29,10 +29,18 @@ export class AdmissionFinalizationService {
   /**
    * Clears the in-memory branch finalization cache.
    */
-  static invalidateCache(branch = null, admissionYear = null) {
+  static invalidateCache(branch = null, admissionYear = null, entranceExam = null) {
     if (branch && admissionYear) {
-      const key = `${String(branch).toUpperCase()}:${admissionYear}`;
-      statusCache.delete(key);
+      const normBranch = String(branch).toUpperCase();
+      if (entranceExam) {
+        statusCache.delete(`${normBranch}:${admissionYear}:${String(entranceExam).trim().toUpperCase()}`);
+      } else {
+        for (const key of statusCache.keys()) {
+          if (key.startsWith(`${normBranch}:${admissionYear}`)) {
+            statusCache.delete(key);
+          }
+        }
+      }
     } else {
       statusCache.clear();
     }
@@ -45,7 +53,7 @@ export class AdmissionFinalizationService {
    * 2. Persistent branch status records in system_configs (ADMISSION_BRANCH_STATUS)
    * 3. Fallback: UNAVAILABLE if no records or drafts exist for this batch
    */
-  static async getBranchFinalizationStatus({ branch, admissionYear = null }) {
+  static async getBranchFinalizationStatus({ branch, admissionYear = null, entranceExam = null }) {
     if (!branch || typeof branch !== 'string') {
       return {
         status: FINALIZATION_STATUS.UNAVAILABLE,
@@ -57,8 +65,9 @@ export class AdmissionFinalizationService {
 
     const normBranch = branch.trim().toUpperCase();
     const activeYear = admissionYear ? Number(admissionYear) : getIntakeYear();
+    const normExam = entranceExam ? String(entranceExam).trim().toUpperCase() : null;
     const branchName = BRANCH_NAMES[normBranch] || normBranch;
-    const cacheKey = `${normBranch}:${activeYear}`;
+    const cacheKey = `${normBranch}:${activeYear}:${normExam || 'ALL'}`;
 
     // 1. Check in-memory cache
     const cached = statusCache.get(cacheKey);
@@ -78,8 +87,8 @@ export class AdmissionFinalizationService {
         if (configRows.length > 0 && configRows[0].config_value) {
           const parsed = JSON.parse(configRows[0].config_value);
           const yearMap = parsed[String(activeYear)] || parsed;
-          if (yearMap && yearMap[normBranch]) {
-            explicitStatus = yearMap[normBranch];
+          if (yearMap) {
+            explicitStatus = (normExam && yearMap[`${normBranch}:${normExam}`]) || yearMap[normBranch] || null;
           }
         }
       } catch (_cfgErr) {
@@ -87,17 +96,20 @@ export class AdmissionFinalizationService {
       }
 
       // 3. Query student_admission_drafts for live workflow status
+      const draftConditions = [
+        eq(studentAdmissionDrafts.branch, normBranch),
+        like(studentAdmissionDrafts.admission_year, `${activeYear}%`),
+        ne(studentAdmissionDrafts.status, 'REJECTED')
+      ];
+      if (normExam) {
+        draftConditions.push(eq(studentAdmissionDrafts.entrance_exam, normExam));
+      }
+
       const drafts = await db.select({
         status: studentAdmissionDrafts.status,
       })
       .from(studentAdmissionDrafts)
-      .where(
-        and(
-          eq(studentAdmissionDrafts.branch, normBranch),
-          like(studentAdmissionDrafts.admission_year, `${activeYear}%`),
-          ne(studentAdmissionDrafts.status, 'REJECTED')
-        )
-      );
+      .where(and(...draftConditions));
 
       let derivedStatus = FINALIZATION_STATUS.UNAVAILABLE;
 
@@ -227,23 +239,27 @@ export class AdmissionFinalizationService {
    * Verifies if any drafts for this branch remain PROCESSED or DRAFT.
    * If none remain, updates branch status to FINALIZED. Otherwise, marks IN_PROGRESS.
    */
-  static async handleDraftFinalized({ branch, admissionYear = null, updatedBy = 'admission_workflow' }) {
+  static async handleDraftFinalized({ branch, admissionYear = null, entranceExam = null, updatedBy = 'admission_workflow' }) {
     if (!branch) return;
     const normBranch = branch.trim().toUpperCase();
     const activeYear = admissionYear ? Number(admissionYear) : getIntakeYear();
+    const normExam = entranceExam ? String(entranceExam).trim().toUpperCase() : null;
 
     try {
+      const remainingConditions = [
+        eq(studentAdmissionDrafts.branch, normBranch),
+        like(studentAdmissionDrafts.admission_year, `${activeYear}%`),
+        ne(studentAdmissionDrafts.status, 'REJECTED')
+      ];
+      if (normExam) {
+        remainingConditions.push(eq(studentAdmissionDrafts.entrance_exam, normExam));
+      }
+
       const remainingDrafts = await db.select({
         status: studentAdmissionDrafts.status,
       })
       .from(studentAdmissionDrafts)
-      .where(
-        and(
-          eq(studentAdmissionDrafts.branch, normBranch),
-          like(studentAdmissionDrafts.admission_year, `${activeYear}%`),
-          ne(studentAdmissionDrafts.status, 'REJECTED')
-        )
-      );
+      .where(and(...remainingConditions));
 
       let pending = 0;
       let finalized = 0;
@@ -257,7 +273,7 @@ export class AdmissionFinalizationService {
         : FINALIZATION_STATUS.IN_PROGRESS;
 
       await this.setBranchStatus({
-        branch: normBranch,
+        branch: normExam ? `${normBranch}` : normBranch,
         admissionYear: activeYear,
         status: newStatus,
         updatedBy,

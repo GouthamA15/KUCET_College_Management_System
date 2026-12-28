@@ -19,9 +19,9 @@ const UpdateCompanySchema = z.object({
 
 export async function GET(req, { params }) {
   try {
-    const user = await getAuthUser('internship_coordinator');
+    const user = await getAuthUser('internship_coordinator_read');
     if (!user) {
-      return apiError('Forbidden: Access restricted to the designated Internship Coordinator or Administrator', 403);
+      return apiError('Forbidden: Access restricted to the designated Internship Coordinator, Principal (read-only), or Administrator', 403);
     }
 
     const { id } = await params;
@@ -36,7 +36,7 @@ export async function GET(req, { params }) {
     });
   } catch (err) {
     logger.error({ err: err.message }, '[GET_COMPANY_DETAIL_ERROR]');
-    return apiError(err.message, 500);
+    return apiError('Failed to fetch company details', 500);
   }
 }
 
@@ -66,7 +66,11 @@ export async function PUT(req, { params }) {
     const ip = req.headers.get('x-forwarded-for') || '127.0.0.1';
     const userAgent = req.headers.get('user-agent') || 'Coordinator Workspace';
 
-    let updatedCompany;
+    if (data.status === 'PENDING_VERIFICATION') {
+      return apiError('Invalid status transition: cannot revert a company to PENDING_VERIFICATION via this endpoint', 400);
+    }
+
+    let updatedCompany = null;
 
     // Status change action
     if (data.status && ['VERIFIED', 'REJECTED', 'INACTIVE'].includes(data.status)) {
@@ -79,23 +83,41 @@ export async function PUT(req, { params }) {
       });
     }
 
-    // Detail field updates
-    updatedCompany = await InternshipCompanyService.updateCompany(id, {
-      companyName: data.company_name,
-      website: data.website,
-      industry: data.industry,
-      address: data.address,
-      location: data.location,
-      contactPerson: data.contact_person,
-      contactEmail: data.contact_email,
-      contactPhone: data.contact_phone,
-      isActive: data.is_active,
-    }, {
-      updatedBy: staffId,
-      userType: 'STAFF',
-      ip,
-      userAgent,
-    });
+    // Detail field updates (only call updateCompany if any metadata field was provided)
+    const hasDetailUpdates = [
+      data.company_name,
+      data.website,
+      data.industry,
+      data.address,
+      data.location,
+      data.contact_person,
+      data.contact_email,
+      data.contact_phone,
+      data.is_active,
+    ].some((v) => v !== undefined);
+
+    if (hasDetailUpdates) {
+      updatedCompany = await InternshipCompanyService.updateCompany(id, {
+        companyName: data.company_name,
+        website: data.website,
+        industry: data.industry,
+        address: data.address,
+        location: data.location,
+        contactPerson: data.contact_person,
+        contactEmail: data.contact_email,
+        contactPhone: data.contact_phone,
+        isActive: data.is_active,
+      }, {
+        updatedBy: staffId,
+        userType: 'STAFF',
+        ip,
+        userAgent,
+      });
+    }
+
+    if (!updatedCompany) {
+      return apiError('No valid update fields provided', 400);
+    }
 
     return apiResponse({
       success: true,

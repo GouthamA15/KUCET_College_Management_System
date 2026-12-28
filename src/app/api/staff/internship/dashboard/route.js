@@ -5,9 +5,9 @@ import logger from '@/lib/logger';
 
 export async function GET(_req) {
   try {
-    const user = await getAuthUser('internship_coordinator');
+    const user = await getAuthUser('internship_coordinator_read');
     if (!user) {
-      return apiError('Forbidden: Only the designated Internship Coordinator or Administrator can access this console', 403);
+      return apiError('Forbidden: Only the designated Internship Coordinator, Principal (read-only), or Administrator can access this console', 403);
     }
 
     const metrics = await InternshipReportingService.getDashboardMetrics();
@@ -18,10 +18,14 @@ export async function GET(_req) {
       data: {
         metrics,
         coordinator: activeCoordinator,
+        permissions: {
+          readOnly: Boolean(user.is_internship_read_only),
+          canMutate: !user.is_internship_read_only,
+        },
       },
     });
   } catch (err) {
     logger.error({ err: err.message }, '[GET_COORDINATOR_DASHBOARD_ERROR]');
-    return apiError(err.message, 500);
+    return apiError('Failed to load internship dashboard metrics', 500);
   }
 }

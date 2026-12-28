@@ -112,6 +112,9 @@ export const GET = wrapHandler({
           JOIN lab_batch_allocations lba ON lbs.allocation_id = lba.id
           WHERE lbs.student_id = ${studentId}
             AND lbs.batch_number = ${branchTimetable.batch_number}
+            AND lba.academic_year = ${systemYear}
+            AND lba.branch = ${branch}
+            AND lba.semester = ${semester}
             AND lba.subject_code = ${branchTimetable.subject_code}
             AND lba.status = 'PUBLISHED'
         )`,

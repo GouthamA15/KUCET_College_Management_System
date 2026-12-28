@@ -191,8 +191,10 @@ export class UnifiedAttendanceRepository {
       admissionDate = studentData?.admission_date || new Date('1900-01-01');
     }
 
-    // 2. Resolve lab batch allocations (keyed by cohort+subject AND subject fallback)
+    // 2. Resolve lab batch allocations strictly within cohort+period (or exact allocation_id)
+    // NO cross-period subject-only fallback is permitted (LB-018)
     const studentBatchByCohortSubject = new Map();
+    const studentBatchByAllocationId = new Map();
     const studentBatchBySubject = new Map();
     try {
       const allocConditions = [eq(labBatchStudents.student_id, studentId)];
@@ -200,11 +202,15 @@ export class UnifiedAttendanceRepository {
         allocConditions.push(
           eq(labBatchAllocations.academic_year, academicYear),
           eq(labBatchAllocations.branch, branch),
-          eq(labBatchAllocations.semester, Number(semester))
+          eq(labBatchAllocations.semester, Number(semester)),
+          eq(labBatchAllocations.status, 'PUBLISHED')
         );
+      } else {
+        allocConditions.push(eq(labBatchAllocations.status, 'PUBLISHED'));
       }
       const allocRows = await executor
         .select({
+          allocation_id: labBatchAllocations.id,
           subject_code: labBatchAllocations.subject_code,
           batch_number: labBatchStudents.batch_number,
           branch: labBatchAllocations.branch,
@@ -213,12 +219,31 @@ export class UnifiedAttendanceRepository {
         })
         .from(labBatchStudents)
         .innerJoin(labBatchAllocations, eq(labBatchStudents.allocation_id, labBatchAllocations.id))
-        .where(and(...allocConditions));
+        .where(and(...allocConditions))
+        .orderBy(desc(labBatchAllocations.version));
 
       for (const alloc of allocRows || []) {
         const cohortKey = `${alloc.academic_year}_${alloc.semester}_${alloc.subject_code}`;
-        studentBatchByCohortSubject.set(cohortKey, alloc.batch_number);
-        studentBatchBySubject.set(alloc.subject_code, alloc.batch_number);
+        if (!studentBatchByCohortSubject.has(cohortKey)) {
+          studentBatchByCohortSubject.set(cohortKey, alloc.batch_number);
+        }
+        if (alloc.allocation_id) {
+          studentBatchByAllocationId.set(Number(alloc.allocation_id), alloc.batch_number);
+        }
+      }
+
+      // Also index exact allocation_id memberships for historical sessions (including prior archived periods)
+      const allStudentAllocRows = await executor
+        .select({
+          allocation_id: labBatchStudents.allocation_id,
+          batch_number: labBatchStudents.batch_number,
+        })
+        .from(labBatchStudents)
+        .where(eq(labBatchStudents.student_id, studentId));
+      for (const row of allStudentAllocRows || []) {
+        if (row.allocation_id) {
+          studentBatchByAllocationId.set(Number(row.allocation_id), row.batch_number);
+        }
       }
     } catch (_err) {
       // Graceful fallback
@@ -293,6 +318,7 @@ export class UnifiedAttendanceRepository {
         assignments: [],
         assignmentMap,
         studentBatchByCohortSubject,
+        studentBatchByAllocationId,
         studentBatchBySubject,
         allSessions: [],
         studentRecords: [],
@@ -307,6 +333,7 @@ export class UnifiedAttendanceRepository {
         attendance_date: attendanceSessions.attendance_date,
         session_number: attendanceSessions.session_number,
         batch_number: attendanceSessions.batch_number,
+        allocation_id: attendanceSessions.allocation_id,
         topic_covered: attendanceSessions.topic_covered,
       })
       .from(attendanceSessions)
@@ -453,6 +480,7 @@ export class UnifiedAttendanceRepository {
       assignments,
       assignmentMap,
       studentBatchByCohortSubject,
+      studentBatchByAllocationId,
       studentBatchBySubject,
       allSessions,
       studentRecords,

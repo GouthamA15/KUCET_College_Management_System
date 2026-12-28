@@ -26,11 +26,14 @@ export async function GET(req) {
     }
 
     const rollInfo = validateRollNo(studentRecord.roll_no);
+    const cohortStart = rollInfo.isValid
+      ? (rollInfo.admissionType === 'Lateral' ? Number(rollInfo.entryYear) - 1 : Number(rollInfo.entryYear))
+      : null;
     const student = {
       id: studentRecord.id,
       roll_no: studentRecord.roll_no,
       branch: rollInfo.isValid ? rollInfo.branch : '',
-      academic_year: rollInfo.isValid ? `${rollInfo.entryYear}-${(Number(rollInfo.entryYear) + 1).toString().slice(-2)}` : '',
+      academic_year: cohortStart ? `${cohortStart}-${(cohortStart + 1).toString().slice(-2)}` : '',
       cgpa: 0,
     };
 

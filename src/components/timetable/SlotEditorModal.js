@@ -115,6 +115,9 @@ export default function SlotEditorModal({
   const isLabSubject = useMemo(() => {
     if (!modalSelectedSubject) return false;
     const s = branchSubjects.find(sub => sub.subject_code === modalSelectedSubject);
+    if (s?.subject_type) {
+      return String(s.subject_type).toLowerCase() === 'lab';
+    }
     const code = modalSelectedSubject.toUpperCase();
     const name = (s?.subject_name || '').toLowerCase();
     return code.endsWith('L') || code.endsWith('LAB') || name.includes('lab') || name.includes('practical');

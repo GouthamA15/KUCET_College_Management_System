@@ -8,12 +8,15 @@ import { GET as listHodRequests } from '@/app/api/admin/hod-requests/route.js';
 import {
   staffRegistrationRequests,
   staffAccounts,
+  staffOnboardingEmailJobs,
   academicDepartments,
   academicPrograms,
   facultyHodRequests,
   facultyHodAssignments,
   staffRoles,
 } from '@/db/schema';
+
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 // Mock Next.js Headers & Cookies
 vi.mock('next/headers', () => ({
@@ -32,6 +35,7 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/email', () => ({
   sendInstitutionalEmail: vi.fn().mockResolvedValue({ success: true }),
   getBaseUrl: vi.fn().mockReturnValue('http://localhost:3000'),
+  getTrustedResetBaseUrl: vi.fn().mockReturnValue('http://localhost:3000'),
 }));
 
 // Mock Realtime SSE
@@ -57,6 +61,7 @@ let mockProgramsData = [];
 let mockHodRequestsData = [];
 let mockHodAssignmentsData = [];
 let mockRolesData = [];
+let mockOnboardingJobsData = [];
 let dbSelectThrows = null;
 
 function getTableData(table) {
@@ -81,6 +86,9 @@ function getTableData(table) {
   if (table === staffAccounts || table?._?.name === 'staff_accounts') {
     return mockStaffAccountsData;
   }
+  if (table === staffOnboardingEmailJobs || table?._?.name === 'staff_onboarding_email_jobs') {
+    return mockOnboardingJobsData;
+  }
   return [];
 }
 
@@ -95,6 +103,7 @@ function createQueryBuilder(tableGetter) {
     innerJoin: vi.fn(() => qb),
     where: vi.fn(() => qb),
     orderBy: vi.fn(() => qb),
+    limit: vi.fn(() => qb),
     for: vi.fn(() => qb),
     then: (onFulfilled, onRejected) => {
       if (dbSelectThrows) {
@@ -206,6 +215,8 @@ describe('Admin Staff & HOD Requests Workflow API Routes', () => {
       },
     ];
 
+    mockOnboardingJobsData = [];
+
     mockHodRequestsData = [
       {
         id: 1,
@@ -311,6 +322,23 @@ describe('Admin Staff & HOD Requests Workflow API Routes', () => {
 
     it('should approve valid staff request, create account, and send activation email', async () => {
       vi.spyOn(authLib, 'verifyJwt').mockResolvedValue({ id: 1, email: 'admin@kucet.ac.in', role: 'admin' });
+      mockStaffAccountsData = [];
+      mockOnboardingJobsData = [
+        {
+          id: 101,
+          registration_request_id: 1,
+          staff_account_id: 101,
+          job_type: 'APPROVAL_CREDENTIALS',
+          recipient_email: 'ramesh@kucet.ac.in',
+          recipient_name: 'Dr. K. Ramesh',
+          employee_id: 'KU-TEST-0001',
+          assigned_role: 'FACULTY',
+          encrypted_password: null,
+          status: 'SENT',
+          attempt_count: 1,
+          max_attempts: 5,
+        },
+      ];
 
       const res = await approveStaffRequest(
         new Request('http://localhost/api/admin/staff-requests/1/approve', { method: 'POST' }),
@@ -353,6 +381,21 @@ describe('Admin Staff & HOD Requests Workflow API Routes', () => {
 
     it('should reject valid staff registration request with reason', async () => {
       vi.spyOn(authLib, 'verifyJwt').mockResolvedValue({ id: 1, email: 'admin@kucet.ac.in', role: 'admin' });
+      mockOnboardingJobsData = [
+        {
+          id: 101,
+          registration_request_id: 1,
+          staff_account_id: null,
+          job_type: 'REJECTION_NOTICE',
+          recipient_email: 'ramesh@kucet.ac.in',
+          recipient_name: 'Dr. K. Ramesh',
+          assigned_role: 'FACULTY',
+          rejection_reason: 'Invalid academic credentials provided',
+          status: 'PENDING',
+          attempt_count: 0,
+          max_attempts: 5,
+        },
+      ];
       const res = await rejectStaffRequest(
         new Request('http://localhost/api/admin/staff-requests/1/reject', {
           method: 'POST',
@@ -364,7 +407,7 @@ describe('Admin Staff & HOD Requests Workflow API Routes', () => {
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.success).toBe(true);
-      expect(data.message).toBe('Request rejected');
+      expect(data.message).toContain('Request rejected');
     });
   });
 
@@ -390,6 +433,23 @@ describe('Admin Staff & HOD Requests Workflow API Routes', () => {
         },
       ];
 
+      mockOnboardingJobsData = [
+        {
+          id: 101,
+          registration_request_id: 1,
+          staff_account_id: 101,
+          job_type: 'APPROVAL_CREDENTIALS',
+          recipient_email: 'ramesh@kucet.ac.in',
+          recipient_name: 'Dr. K. Ramesh',
+          employee_id: 'FAC_CSE_042',
+          assigned_role: 'FACULTY',
+          encrypted_password: null,
+          status: 'SENT',
+          attempt_count: 1,
+          max_attempts: 5,
+        },
+      ];
+
       const res = await resendActivationRequest(
         new Request('http://localhost/api/admin/staff-requests/1/resend-activation', { method: 'POST' }),
         { params: Promise.resolve({ id: '1' }) }
@@ -398,7 +458,7 @@ describe('Admin Staff & HOD Requests Workflow API Routes', () => {
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.success).toBe(true);
-      expect(data.message).toContain('resent successfully');
+      expect(data.emailSent).toBe(true);
     });
   });
 

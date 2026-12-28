@@ -406,7 +406,7 @@ export default function FullAttendanceExportPDF({
         { style: [styles.tdCellLeft, { width: colName, fontSize: 7.8 }], numberOfLines: 1 },
         st.name || '—'
       ),
-      h(Text, { style: [styles.tdCell, { width: colCond, fontFamily: 'Helvetica-Bold', fontSize: 7.5 }] }, String(totalConducted)),
+      h(Text, { style: [styles.tdCell, { width: colCond, fontFamily: 'Helvetica-Bold', fontSize: 7.5 }] }, String(st.totalConducted ?? totalConducted)),
       h(Text, { style: [styles.tdCell, { width: colPres, color: '#16a34a', fontFamily: 'Helvetica-Bold', fontSize: 7.5 }] }, String(st.totalPresent ?? 0)),
       h(Text, { style: [styles.tdCell, { width: colAbs, color: '#dc2626', fontFamily: 'Helvetica-Bold', fontSize: 7.5 }] }, String(st.totalAbsent ?? 0)),
       h(Text, { style: [styles.tdCellLast, { width: colPct, color: pctColor, fontFamily: 'Helvetica-Bold', fontSize: 7.5 }] }, `${pct}%`)

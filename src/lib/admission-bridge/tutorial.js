@@ -104,7 +104,7 @@ export const TUTORIAL_STEPS = Object.freeze([
     badge: 'Student Search',
     title: 'Finding a Student Record',
     subtitle: 'Automatic college admission number derivation',
-    description: 'Enter a 10-character KUCET roll number (e.g. 26567T0332 or 26567T0001L) to load verified student data from CMS.',
+    description: 'Enter a 10-character KUCET roll number (e.g. 26567T0332 or 265670001L) to load verified student data from CMS.',
     keyPoints: [
       'Regular Admission No: Derived as YY-567-XXX (e.g., 26-567-332)',
       'Lateral Admission No: Preserves trailing L (e.g., 26-567-001L)',

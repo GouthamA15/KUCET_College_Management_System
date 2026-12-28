@@ -25,7 +25,7 @@ describe('Bonafide Enhancement — Academic Classification Suite', () => {
 
   it('classifies lateral student in curricular Year 2 (newly admitted to KUCET) as ORDINARY format with Year 1 at KUCET', () => {
     const res = resolveAcademicClassification({
-      rollNo: '24567T0901L', // entry 2024 (lateral)
+      rollNo: '245670901L', // entry 2024 (lateral)
       academicYear: '2024-25',
       studySemester: 3
     });
@@ -56,7 +56,7 @@ describe('Bonafide Enhancement — Academic Classification Suite', () => {
 
   it('classifies lateral student in subsequent years as PERCENTAGE format', () => {
     const res = resolveAcademicClassification({
-      rollNo: '24567T0901L', // entry 2024
+      rollNo: '245670901L', // entry 2024
       academicYear: '2025-26',
       studySemester: 5
     });

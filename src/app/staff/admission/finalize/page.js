@@ -8,6 +8,8 @@ import { AdmissionModal } from "@/components/ui/edit-modals/AdmissionModal";
 import AdmissionWorkspaceFilter from "@/components/staff/requests/AdmissionWorkspaceFilter";
 import RealtimeListener from "@/components/RealtimeListener";
 import FinalizeAllPreviewModal from "@/components/staff/admission/FinalizeAllPreviewModal";
+import AdmissionFormExportToolbar, { downloadIndividualAdmissionForm } from "@/components/staff/admission/AdmissionFormExportToolbar";
+import { Download } from "lucide-react";
 import { 
     getDefaultAdmissionWorkspace, 
     normalizeAdmissionWorkspace, 
@@ -44,6 +46,23 @@ function FinalizeAdmissionContent() {
     const [showFinalizeAllPreview, setShowFinalizeAllPreview] = useState(false);
     const [finalizingAll, setFinalizingAll] = useState(false);
     const [finalizeAllResults, setFinalizeAllResults] = useState(null);
+    const [selectedIds, setSelectedIds] = useState([]);
+    const [downloadingId, setDownloadingId] = useState(null);
+
+    const visibleDraftIds = useMemo(() => drafts.map(d => d.id), [drafts]);
+    const allVisibleSelected = visibleDraftIds.length > 0 && visibleDraftIds.every(id => selectedIds.includes(id));
+
+    const toggleSelectAllVisible = () => {
+        if (allVisibleSelected) {
+            setSelectedIds([]);
+        } else {
+            setSelectedIds(visibleDraftIds);
+        }
+    };
+
+    const toggleSelectOne = (id) => {
+        setSelectedIds(prev => (prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]));
+    };
 
     const allRollNumbersFilled = useMemo(() => {
         if (!drafts || drafts.length === 0) return false;
@@ -120,6 +139,7 @@ function FinalizeAdmissionContent() {
         const validated = normalizeAdmissionWorkspace(newWs);
         if (!validated) return;
         setWorkspace(validated);
+        setSelectedIds([]);
         const params = new URLSearchParams(searchParams.toString());
         params.set('exam', validated.intakeExam);
         params.set('branch', validated.targetBranch);
@@ -424,6 +444,15 @@ function FinalizeAdmissionContent() {
                 }
             />
 
+            <AdmissionFormExportToolbar
+                workflow="finalize"
+                workspace={workspace}
+                eligibleCount={drafts.length}
+                selectedIds={selectedIds}
+                onClearSelection={() => setSelectedIds([])}
+                disabled={loading || finalizingAll}
+            />
+
             <div className="bg-white border border-gray-200 shadow-sm rounded-md overflow-hidden min-h-[400px]">
                 {loading ? (
                     <div className="flex flex-col items-center justify-center py-24 text-gray-400">
@@ -446,6 +475,16 @@ function FinalizeAdmissionContent() {
                             <table className="min-w-full text-left border-collapse text-[11px]">
                                 <thead className="bg-gray-50 text-gray-500 font-medium border-b border-gray-200">
                                     <tr>
+                                        <th className="px-4 py-5 w-10 border-r border-gray-200 text-center">
+                                            <input
+                                                type="checkbox"
+                                                checked={allVisibleSelected}
+                                                onChange={toggleSelectAllVisible}
+                                                aria-label="Select all visible verified records"
+                                                title="Select all visible records"
+                                                className="w-4 h-4 rounded border-slate-300 text-[#0b3578] focus:ring-[#0b3578] cursor-pointer"
+                                            />
+                                        </th>
                                         <th className="px-6 py-5 w-16 border-r border-gray-200">ID</th>
                                         <th className="px-6 py-5 border-r border-gray-200 w-full">Applicant Identity</th>
                                         <th className="px-6 py-5 w-[18ch] border-r border-gray-200">Institutional Roll Number</th>
@@ -478,6 +517,15 @@ function FinalizeAdmissionContent() {
 
                                         return (
                                             <tr key={draft.id} className="hover:bg-gray-50 transition-colors group">
+                                                <td className="px-4 py-4 border-r border-gray-100 text-center">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={selectedIds.includes(draft.id)}
+                                                        onChange={() => toggleSelectOne(draft.id)}
+                                                        aria-label={`Select ${draft.name}`}
+                                                        className="w-4 h-4 rounded border-slate-300 text-[#0b3578] focus:ring-[#0b3578] cursor-pointer"
+                                                    />
+                                                </td>
                                                 <td className="px-6 py-4 text-gray-400 font-bold border-r border-gray-100">{index + 1}</td>
                                                 <td className="px-6 py-4 font-medium text-gray-800 border-r border-gray-100">
                                                     <div className="flex flex-col">
@@ -509,6 +557,21 @@ function FinalizeAdmissionContent() {
                                                 </td>
                                                 <td className="px-6 py-4 text-right">
                                                     <div className="flex items-center justify-end gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => downloadIndividualAdmissionForm({
+                                                                draftId: draft.id,
+                                                                workflow: 'finalize',
+                                                                onStart: (id) => setDownloadingId(id),
+                                                                onDone: () => setDownloadingId(null),
+                                                            })}
+                                                            disabled={downloadingId === draft.id}
+                                                            title="Download Admission Form PDF"
+                                                            aria-label={`Download admission form for ${draft.name}`}
+                                                            className="inline-flex items-center justify-center px-2.5 py-2 border border-[#0b3578]/30 text-[#0b3578] bg-white hover:bg-blue-50 rounded-md transition-all disabled:opacity-50 cursor-pointer"
+                                                        >
+                                                            <Download className="w-4 h-4" />
+                                                        </button>
                                                         <button 
                                                             onClick={() => fetchDetail(draft.id)}
                                                             disabled={fetchingDetail}
@@ -556,12 +619,21 @@ function FinalizeAdmissionContent() {
                                 const hasValue = !!rollNumbers[draft.id];
                                 return (
                                     <div key={draft.id} className="bg-white border border-slate-200 rounded-lg p-4 shadow-sm flex flex-col gap-3">
-                                        <div className="flex justify-between items-start border-b border-slate-100 pb-2">
-                                            <div className="flex flex-col">
-                                                <span className="font-bold text-gray-800 text-sm">{draft.name}</span>
-                                                <span className="text-[10px] text-gray-400 font-medium lowercase mt-0.5">
-                                                    {draft.email} • <span className="font-semibold text-[#0b3578] uppercase">{draft.branch}</span>
-                                                </span>
+                                        <div className="flex justify-between items-start border-b border-slate-100 pb-2 gap-2">
+                                            <div className="flex items-start gap-2.5 min-w-0">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedIds.includes(draft.id)}
+                                                    onChange={() => toggleSelectOne(draft.id)}
+                                                    aria-label={`Select ${draft.name}`}
+                                                    className="w-4 h-4 mt-0.5 shrink-0 rounded border-slate-300 text-[#0b3578] focus:ring-[#0b3578] cursor-pointer"
+                                                />
+                                                <div className="flex flex-col min-w-0">
+                                                    <span className="font-bold text-gray-800 text-sm">{draft.name}</span>
+                                                    <span className="text-[10px] text-gray-400 font-medium lowercase mt-0.5">
+                                                        {draft.email} • <span className="font-semibold text-[#0b3578] uppercase">{draft.branch}</span>
+                                                    </span>
+                                                </div>
                                             </div>
                                         </div>
                                         
@@ -588,6 +660,21 @@ function FinalizeAdmissionContent() {
                                         </div>
                                         
                                         <div className="flex gap-2 pt-2 border-t border-slate-100 mt-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => downloadIndividualAdmissionForm({
+                                                    draftId: draft.id,
+                                                    workflow: 'finalize',
+                                                    onStart: (id) => setDownloadingId(id),
+                                                    onDone: () => setDownloadingId(null),
+                                                })}
+                                                disabled={downloadingId === draft.id}
+                                                title="Download Admission Form PDF"
+                                                aria-label={`Download admission form for ${draft.name}`}
+                                                className="px-3 py-2 border border-[#0b3578]/30 text-[#0b3578] bg-white hover:bg-blue-50 rounded-md transition-all disabled:opacity-50 cursor-pointer flex items-center justify-center"
+                                            >
+                                                <Download className="w-4 h-4" />
+                                            </button>
                                             <button 
                                                 onClick={() => fetchDetail(draft.id)}
                                                 disabled={fetchingDetail}

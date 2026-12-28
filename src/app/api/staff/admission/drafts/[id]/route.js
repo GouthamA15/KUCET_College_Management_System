@@ -220,17 +220,53 @@ export const PUT = wrapHandler({
         return { success: true, message: `Status updated to ${body.status}` };
     }
 
-    // Handle full update
+    // Handle full update: validate & normalize BEFORE touching storage or deleting old files
     const { STORAGE_FOLDERS } = await import('@/lib/storage-config');
-    if (body.pfp && body.pfp.startsWith('data:image')) {
-      if (currentDraft?.pfp) await storage.delete(currentDraft.pfp);
-      const res = await storage.upload(body.pfp, STORAGE_FOLDERS.ADMISSION_DRAFTS_PFP);
-      body.pfp = typeof res === 'string' ? res : res?.path;
+    const {
+      validateAndNormalizeStudentMedia,
+      isValidationPersistable,
+      buildValidationErrorPayload,
+      toNormalizedDataUri,
+    } = await import('@/services/media/StudentMediaValidationService');
+
+    const oldPfpKey = currentDraft?.pfp || null;
+    const oldSigKey = currentDraft?.signature || null;
+    let newPfpKey = null;
+    let newSigKey = null;
+
+    if (body.pfp && typeof body.pfp === 'string' && body.pfp.startsWith('data:')) {
+      const pfpVal = await validateAndNormalizeStudentMedia(body.pfp, {
+        type: 'photo',
+        source: 'staff_draft_edit',
+      });
+      if (!isValidationPersistable(pfpVal)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(pfpVal, 'Photograph')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const res = await storage.upload(toNormalizedDataUri(pfpVal), STORAGE_FOLDERS.ADMISSION_DRAFTS_PFP);
+      newPfpKey = typeof res === 'string' ? res : res?.path;
+      body.pfp = newPfpKey;
     }
-    if (body.signature && body.signature.startsWith('data:image')) {
-      if (currentDraft?.signature) await storage.delete(currentDraft.signature);
-      const res = await storage.upload(body.signature, STORAGE_FOLDERS.ADMISSION_DRAFTS_SIGNATURES);
-      body.signature = typeof res === 'string' ? res : res?.path;
+
+    if (body.signature && typeof body.signature === 'string' && body.signature.startsWith('data:')) {
+      const sigVal = await validateAndNormalizeStudentMedia(body.signature, {
+        type: 'signature',
+        source: 'staff_draft_edit',
+      });
+      if (!isValidationPersistable(sigVal)) {
+        if (newPfpKey) {
+          await storage.delete(newPfpKey).catch(e => logger.warn({ err: e?.message }, 'Rollback draft pfp failed'));
+        }
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(sigVal, 'Signature')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const res = await storage.upload(toNormalizedDataUri(sigVal), STORAGE_FOLDERS.ADMISSION_DRAFTS_SIGNATURES);
+      newSigKey = typeof res === 'string' ? res : res?.path;
+      body.signature = newSigKey;
     }
 
     const allowedFields = [
@@ -308,11 +344,29 @@ export const PUT = wrapHandler({
         }
     }
 
-    if (Object.keys(updateObj).length === 0) return apiError('No valid fields', 400);
+    if (Object.keys(updateObj).length === 0) {
+      if (newPfpKey) await storage.delete(newPfpKey).catch(() => {});
+      if (newSigKey) await storage.delete(newSigKey).catch(() => {});
+      return apiError('No valid fields', 400);
+    }
 
-    await db.update(studentAdmissionDrafts)
-      .set(updateObj)
-      .where(eq(studentAdmissionDrafts.id, id));
+    try {
+      await db.update(studentAdmissionDrafts)
+        .set(updateObj)
+        .where(eq(studentAdmissionDrafts.id, id));
+    } catch (dbErr) {
+      if (newPfpKey) await storage.delete(newPfpKey).catch(() => {});
+      if (newSigKey) await storage.delete(newSigKey).catch(() => {});
+      throw dbErr;
+    }
+
+    // Safe cleanup: delete old draft media ONLY after DB update succeeds
+    if (newPfpKey && oldPfpKey && oldPfpKey !== newPfpKey) {
+      await storage.delete(oldPfpKey).catch(e => logger.warn({ err: e?.message }, 'Old draft pfp deletion warning'));
+    }
+    if (newSigKey && oldSigKey && oldSigKey !== newSigKey) {
+      await storage.delete(oldSigKey).catch(e => logger.warn({ err: e?.message }, 'Old draft signature deletion warning'));
+    }
 
     try {
       const { broadcastUpdate } = await import('@/lib/sse');

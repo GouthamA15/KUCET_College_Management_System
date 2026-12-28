@@ -27,6 +27,7 @@ const nextConfig = {
     'pino-pretty',
     'ioredis',
     'archiver',
+    'sharp',
     'xlsx-js-style',
   ],
   typescript: {

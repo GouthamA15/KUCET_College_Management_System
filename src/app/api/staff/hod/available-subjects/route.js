@@ -15,13 +15,18 @@ export const GET = wrapHandler({
   auth: ['hod', 'faculty'],
   handler: async (request, { user }) => {
     try {
-      const isAuthorized = (user.role === 'faculty' && (user.is_hod || user.is_first_year_coordinator)) || user.role === 'admin';
+      const isAuthorized =
+        (user.role === 'faculty' && (user.is_hod || user.is_first_year_coordinator)) ||
+        ['admin', 'super_admin', 'principal'].includes(String(user.role || '').toLowerCase()) ||
+        Boolean(user.is_principal) ||
+        Boolean(user.is_designated_supervisor);
       if (!isAuthorized) {
         return apiError('Unauthorized', 403);
       }
 
       const { searchParams } = new URL(request.url);
       const semester = searchParams.get('semester');
+      const requestedBranch = searchParams.get('branch');
 
       let branchesList = [];
 
@@ -35,30 +40,59 @@ export const GET = wrapHandler({
             return apiError('Forbidden: First Year Coordinator access is restricted to semesters 1 and 2', 403);
           }
         }
+      } else if (
+        ['admin', 'super_admin', 'principal'].includes(String(user.role || '').toLowerCase()) ||
+        user.is_principal ||
+        user.is_designated_supervisor
+      ) {
+        const { getInstitutionalBranches } = await import('@/lib/academic-authorization');
+        branchesList = await getInstitutionalBranches();
       } else {
-        if (!user.hod_department_code && user.role !== 'admin') {
+        if (!user.hod_department_code && !(Array.isArray(user.hod_branches) && user.hod_branches.length > 0)) {
           return apiError('Unauthorized - Active HOD Assignment Required', 403);
         }
 
-        const { staffAcademicAffiliations } = await import('@/db/schema');
-        const affil = await db.select({ 
-          prog_code: academicPrograms.program_code,
-          dept_code: academicDepartments.department_code
-        })
-        .from(staffAcademicAffiliations)
-        .innerJoin(academicDepartments, eq(staffAcademicAffiliations.department_id, academicDepartments.id))
-        .leftJoin(academicPrograms, eq(staffAcademicAffiliations.program_id, academicPrograms.id))
-        .where(eq(staffAcademicAffiliations.staff_account_id, user.id));
+        const explicitHodBranches = [];
+        if (Array.isArray(user.authorized_branches)) explicitHodBranches.push(...user.authorized_branches);
+        if (Array.isArray(user.hod_branches)) explicitHodBranches.push(...user.hod_branches);
+        if (user.hod_department_code) explicitHodBranches.push(user.hod_department_code);
 
-        const validBranches = affil.map(a => a.prog_code).filter(Boolean);
-        validBranches.push(...affil.map(a => a.dept_code).filter(Boolean));
-        if (user.hod_department_code) validBranches.push(user.hod_department_code);
-        if (Array.isArray(user.authorized_branches)) validBranches.push(...user.authorized_branches);
-        if (Array.isArray(user.hod_branches)) validBranches.push(...user.hod_branches);
-        branchesList = [...new Set(validBranches.map(b => String(b).toUpperCase()))];
+        if (explicitHodBranches.length > 0) {
+          branchesList = [...new Set(explicitHodBranches.map(b => String(b).trim().toUpperCase()).filter(Boolean))];
+        } else {
+          const { staffAcademicAffiliations } = await import('@/db/schema');
+          const affil = await db.select({
+            prog_code: academicPrograms.program_code,
+            dept_code: academicDepartments.department_code
+          })
+          .from(staffAcademicAffiliations)
+          .innerJoin(academicDepartments, eq(staffAcademicAffiliations.department_id, academicDepartments.id))
+          .leftJoin(academicPrograms, eq(staffAcademicAffiliations.program_id, academicPrograms.id))
+          .where(eq(staffAcademicAffiliations.staff_account_id, user.id));
+
+          const validBranches = affil.map(a => a.prog_code).filter(Boolean);
+          validBranches.push(...affil.map(a => a.dept_code).filter(Boolean));
+          branchesList = [...new Set(validBranches.map(b => String(b).toUpperCase()))];
+        }
       }
 
-      let conditions = [inArray(syllabusStructure.branch, branchesList)];
+      if (requestedBranch && requestedBranch !== 'ALL') {
+        const normReqBranch = String(requestedBranch).trim().toUpperCase();
+        if (branchesList.length > 0 && !branchesList.includes(normReqBranch) && user.role !== 'admin' && !user.is_principal && !user.is_designated_supervisor) {
+          return apiError('Forbidden: Requested branch is outside your oversight scope', 403);
+        }
+        branchesList = [normReqBranch];
+      }
+
+      if (branchesList.length === 0) {
+        return apiResponse({ data: [] });
+      }
+
+      let conditions = [
+        branchesList.length === 1
+          ? eq(syllabusStructure.branch, branchesList[0])
+          : inArray(syllabusStructure.branch, branchesList)
+      ];
       
       if (semester && semester !== 'ALL') {
         conditions.push(eq(syllabusStructure.semester, parseInt(semester, 10)));

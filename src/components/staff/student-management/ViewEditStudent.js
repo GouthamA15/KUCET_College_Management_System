@@ -11,6 +11,7 @@ import { formatIndianNumber } from '@/lib/financial-utils';
 import { getAssetUrl } from '@/lib/assets';
 import ImageWithLoading from '@/components/ui/ImageWithLoading';
 import AdmissionFormDownloadModal from '@/components/staff/admission/AdmissionFormDownloadModal';
+import { TRANSPARENCY_CHECKERBOARD_STYLE } from '@/lib/image-compressor';
 
 const DatePickerInput = forwardRef(({ value, onClick, ...props }, ref) => (
     <input
@@ -278,7 +279,10 @@ export default function ViewEditStudent({ fetchedStudent, setFetchedStudent, set
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to update student details');
+        const detailMsg = Array.isArray(data.issues) && data.issues.length > 0
+          ? data.issues.map(i => i.message).filter(Boolean).join(' ')
+          : null;
+        throw new Error(detailMsg || data.error || 'Failed to update student details');
       }
       toast.success('Saved changes successfully', { id: toastId });
       // After successful save, you might want to refetch the data or update the state
@@ -334,7 +338,7 @@ export default function ViewEditStudent({ fetchedStudent, setFetchedStudent, set
 
                 <div>
                   <div className="text-xs font-bold text-gray-500 mb-2 ">Signature</div>
-                  <div className="w-32 h-12 bg-white rounded border border-gray-200 overflow-hidden mb-1 flex items-center justify-center">
+                  <div className="w-32 h-12 rounded border border-gray-200 overflow-hidden mb-1 flex items-center justify-center" style={TRANSPARENCY_CHECKERBOARD_STYLE}>
                     <ImageWithLoading
                       src={fetchedStudent.signature}
                       alt="Signature"

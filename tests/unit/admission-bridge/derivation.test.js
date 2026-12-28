@@ -81,7 +81,7 @@ describe('KUCET Admission Bridge — Derivation & Mapping Suite', () => {
     });
 
     it('should handle lateral roll numbers formatted with optional T', () => {
-      const res = deriveCollegeAdmissionNo('26567T0961L');
+      const res = deriveCollegeAdmissionNo('265670961L');
       expect(res.isValid).toBe(true);
       expect(res.admissionNo).toBe('0961L');
       expect(res.admissionType).toBe('Lateral');

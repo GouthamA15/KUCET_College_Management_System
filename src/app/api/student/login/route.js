@@ -7,6 +7,7 @@ import { checkRateLimit, getTieredKey } from '@/lib/rate-limit';
 import logger from '@/lib/logger';
 import { z } from 'zod';
 import { validateStudentDob, isDobFormat } from '@/lib/dob';
+import { resolveStudentLifecycleState } from '@/lib/student-lifecycle';
 
 const loginSchema = z.object({
   rollno: z.string().trim().toUpperCase().min(10, 'Roll number must be at least 10 characters').max(12, 'Roll number must not exceed 12 characters'),
@@ -87,7 +88,8 @@ export const POST = wrapHandler({
       const { AdmissionFinalizationService, FINALIZATION_STATUS } = await import('@/services/AdmissionFinalizationService');
       const branchStatusResult = await AdmissionFinalizationService.getBranchFinalizationStatus({
         branch: branchCode,
-        admissionYear: activeIntakeYear
+        admissionYear: activeIntakeYear,
+        entranceExam: rollValidation.admissionType === 'Lateral' ? 'TG ECET' : 'TG EAPCET',
       });
 
       const branchName = branchStatusResult.branchName || branchCode;
@@ -230,8 +232,16 @@ export const POST = wrapHandler({
       ipAddress: ip
     });
 
+    const onboardingState = resolveStudentLifecycleState(student);
     const { date_of_birth: _dob, password_hash: _ph, ...profile } = student;
-    const response = apiResponse({ student: profile, success: true });
+    const response = apiResponse({
+      student: {
+        ...profile,
+        has_password_set: !!student.password_hash,
+        onboarding_state: onboardingState,
+      },
+      success: true,
+    });
 
     response.cookies.delete('admin_auth');
     response.cookies.delete('staff_auth');

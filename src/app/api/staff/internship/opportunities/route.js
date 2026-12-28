@@ -3,34 +3,50 @@ import { InternshipOpportunityService } from '@/services/internships/InternshipO
 import logger from '@/lib/logger';
 import { z } from 'zod';
 
+const optionalDateString = z.preprocess(
+  (val) => (val === '' || val === undefined ? null : val),
+  z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format').nullable().optional()
+);
+
+const optionalCgpa = z.preprocess(
+  (val) => (val === '' || val === undefined || val === null ? null : val),
+  z.coerce.number().min(0).max(10).nullable().optional()
+);
+
 const CreateOpportunitySchema = z.object({
   company_id: z.coerce.number().int().positive('Company is required'),
-  title: z.string().trim().min(3, 'Title is required'),
-  description: z.string().trim().min(10, 'Description is required'),
+  title: z.string().trim().min(3, 'Title must be at least 3 characters'),
+  description: z.string().trim().min(10, 'Description must be at least 10 characters'),
   category: z.string().trim().default('General Engineering'),
   required_skills: z.string().trim().optional().nullable(),
   required_qualifications: z.string().trim().optional().nullable(),
   eligible_branches: z.array(z.string()).min(1, 'At least one eligible branch is required'),
   eligible_academic_years: z.array(z.string()).min(1, 'At least one eligible academic year is required'),
-  min_cgpa: z.coerce.number().min(0).max(10).optional().nullable(),
-  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
-  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  min_cgpa: optionalCgpa,
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid start date (YYYY-MM-DD) is required'),
+  end_date: optionalDateString,
   duration: z.string().trim().optional().nullable(),
   mode: z.enum(['ONLINE', 'OFFLINE', 'HYBRID']).default('HYBRID'),
   location: z.string().trim().optional().nullable(),
   stipend: z.string().trim().optional().nullable(),
   openings_count: z.coerce.number().int().min(1).default(1),
-  opening_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
-  deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid deadline date is required'),
+  opening_date: optionalDateString,
+  deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid deadline date (YYYY-MM-DD) is required'),
   additional_requirements: z.string().trim().optional().nullable(),
   status: z.enum(['DRAFT', 'PUBLISHED']).default('DRAFT'),
-});
+}).refine(
+  (data) => !data.end_date || data.end_date >= data.start_date,
+  {
+    message: 'End date cannot be earlier than start date',
+    path: ['end_date'],
+  }
+);
 
 export async function GET(req) {
   try {
-    const user = await getAuthUser('internship_coordinator');
+    const user = await getAuthUser('internship_coordinator_read');
     if (!user) {
-      return apiError('Forbidden: Access restricted to the designated Internship Coordinator or Administrator', 403);
+      return apiError('Forbidden: Access restricted to the designated Internship Coordinator, Principal (read-only), or Administrator', 403);
     }
 
     const { searchParams } = new URL(req.url);

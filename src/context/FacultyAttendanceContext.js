@@ -35,10 +35,19 @@ export function FacultyAttendanceProvider({ assignment, children }) {
   const [isDraftDirty, setIsDraftDirty] = useState(false);
 
   const isLabSubject = useMemo(() => {
+    if (assignment?.subject_type) {
+      return String(assignment.subject_type).toLowerCase() === 'lab';
+    }
     const code = String(assignment?.subject_code || '').toUpperCase();
     const name = String(assignment?.subject_name || '').toLowerCase();
     return code.endsWith('L') || code.endsWith('LAB') || name.includes('lab') || name.includes('practical');
   }, [assignment]);
+
+  const [batchAllocationMeta, setBatchAllocationMeta] = useState(null);
+  const [loadedBatchScope, setLoadedBatchScope] = useState(null);
+  const isBatchBlocked = Boolean(
+    isLabSubject && selectedBatch > 0 && batchAllocationMeta && batchAllocationMeta.batch_configured === false
+  );
 
   const [existingSessionsForSelectedDate, setExistingSessionsForSelectedDate] = useState([]);
   const [dayInfo, setDayInfo] = useState(null);
@@ -53,12 +62,32 @@ export function FacultyAttendanceProvider({ assignment, children }) {
   const [updatingStudentIds, setUpdatingStudentIds] = useState(new Set());
   const updatingStudentsRef = useRef(new Set());
   const attendanceCacheRef = useRef({});
+  const studentsSeqRef = useRef(0);
+  const studentsAbortRef = useRef(null);
+  const sessionSeqRef = useRef(0);
+  const sessionAbortRef = useRef(null);
+  const statusSeqRef = useRef(0);
+  const statusAbortRef = useRef(null);
+  const selectedDateRef = useRef(selectedDate);
+  const selectedBatchRef = useRef(selectedBatch);
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+    selectedBatchRef.current = selectedBatch;
+  }, [selectedDate, selectedBatch]);
   const [activeSession, setActiveSession] = useState(null);
   const [verifiedStudentIds, setVerifiedStudentIds] = useState(new Set());
   const [pendingSyncs, setPendingSyncs] = useState([]);
   const [topicModalSession, setTopicModalSession] = useState(null);
   const [reusedSessionInfo, setReusedSessionInfo] = useState(null);
   const autoSaveTimerRef = useRef(null);
+
+  const isRosterReady = Boolean(
+    assignment?.id &&
+    !loading &&
+    loadedBatchScope &&
+    Number(loadedBatchScope.assignmentId) === Number(assignment.id) &&
+    Number(loadedBatchScope.batch) === Number(selectedBatch)
+  );
 
   // --- ACTIONS (useCallback) ---
 
@@ -67,13 +96,39 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       setLoading(false);
       return;
     }
+    if (studentsAbortRef.current) {
+      studentsAbortRef.current.abort();
+      studentsAbortRef.current = null;
+    }
+    const controller = new AbortController();
+    studentsAbortRef.current = controller;
+    const reqId = ++studentsSeqRef.current;
+    const reqAssignmentId = assignment.id;
+    const reqBatch = selectedBatch;
+
     setLoading(true);
+    setBaseStudents([]);
+    setBatchAllocationMeta(null);
+    setLoadedBatchScope(null);
+
     try {
-      const batchParam = selectedBatch > 0 ? `&batch=${selectedBatch}` : '';
-      const url = `/api/staff/faculty/students?assignment_id=${assignment.id}&base=1${batchParam}`;
-      const res = await fetch(url);
+      const batchParam = reqBatch > 0 ? `&batch=${reqBatch}` : '';
+      const url = `/api/staff/faculty/students?assignment_id=${reqAssignmentId}&base=1${batchParam}`;
+      const res = await fetch(url, { signal: controller.signal });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch students');
+
+      if (
+        controller.signal.aborted ||
+        reqId !== studentsSeqRef.current ||
+        Number(selectedBatchRef.current) !== Number(reqBatch)
+      ) {
+        return;
+      }
+
+      if (data?.meta?.batch_number !== undefined && Number(data.meta.batch_number) !== Number(reqBatch)) {
+        return;
+      }
 
       const base = (data.data || []).map((s) => ({
         id: s.id,
@@ -82,25 +137,53 @@ export function FacultyAttendanceProvider({ assignment, children }) {
         pfp: s.pfp || null,
       }));
       setBaseStudents(base);
+      setBatchAllocationMeta(data.meta || null);
+      setLoadedBatchScope({ assignmentId: reqAssignmentId, batch: reqBatch });
     } catch (error) {
-      toast.error(error.message);
+      if (error?.name === 'AbortError' || controller.signal.aborted) return;
+      if (reqId === studentsSeqRef.current) {
+        setBaseStudents([]);
+        setBatchAllocationMeta(null);
+        setLoadedBatchScope(null);
+        toast.error(error.message);
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted && reqId === studentsSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [assignment, selectedBatch]);
 
   const fetchActiveSession = useCallback(async () => {
     if (!assignment?.id) return;
+    if (sessionAbortRef.current) {
+      sessionAbortRef.current.abort();
+      sessionAbortRef.current = null;
+    }
+    const controller = new AbortController();
+    sessionAbortRef.current = controller;
+    const reqId = ++sessionSeqRef.current;
+    const reqBatch = selectedBatch;
     try {
-      const batchParam = selectedBatch > 0 ? `&batch=${selectedBatch}` : '';
-      const res = await fetch(`/api/staff/faculty/attendance/session?assignment_id=${assignment.id}${batchParam}`);
+      const batchParam = reqBatch > 0 ? `&batch=${reqBatch}` : '';
+      const res = await fetch(`/api/staff/faculty/attendance/session?assignment_id=${assignment.id}${batchParam}`, {
+        signal: controller.signal,
+      });
       const json = await res.json();
+      if (
+        controller.signal.aborted ||
+        reqId !== sessionSeqRef.current ||
+        Number(selectedBatchRef.current) !== Number(reqBatch)
+      ) {
+        return;
+      }
       if (res.ok && json.active) {
         setActiveSession(json.session);
       } else {
         setActiveSession(null);
       }
     } catch (e) {
+      if (e?.name === 'AbortError' || controller.signal.aborted) return;
       console.error('Failed to fetch active session:', e);
     }
   }, [assignment, selectedBatch]);
@@ -110,10 +193,11 @@ export function FacultyAttendanceProvider({ assignment, children }) {
 
     const dateToUse = forcedDate || selectedDate;
     const sessionToUse = forcedSession || selectedSession;
+    const reqBatch = selectedBatch;
 
     if (!dateToUse && !activeSession) return;
 
-    const cacheKey = `${dateToUse}-${sessionToUse}`;
+    const cacheKey = `${assignment.id}-${dateToUse}-${sessionToUse}-B${reqBatch}`;
     if (!bypassCache && !activeSession && dateToUse && attendanceCacheRef.current[cacheKey]) {
       const cached = attendanceCacheRef.current[cacheKey];
       setAttendanceStatusMap(cached.statusMap || {});
@@ -124,22 +208,37 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       return;
     }
 
+    if (statusAbortRef.current) {
+      statusAbortRef.current.abort();
+      statusAbortRef.current = null;
+    }
+    const controller = new AbortController();
+    statusAbortRef.current = controller;
+    const reqId = ++statusSeqRef.current;
+
     if (dateToUse) setStatusLoading(true);
     try {
-      let url = `/api/staff/faculty/attendance/status?assignment_id=${assignment.id}`;
+      let url = `/api/staff/faculty/attendance/status?assignment_id=${assignment.id}&batch=${reqBatch}`;
       if (dateToUse) url += `&date=${encodeURIComponent(dateToUse)}&session=${encodeURIComponent(sessionToUse)}`;
       
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller.signal });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch attendance status');
+
+      if (
+        controller.signal.aborted ||
+        reqId !== statusSeqRef.current ||
+        Number(selectedBatchRef.current) !== Number(reqBatch) ||
+        (data.batch_number !== undefined && Number(data.batch_number) !== Number(reqBatch))
+      ) {
+        return;
+      }
 
       const verifiedIds = new Set((data.verified_ids || []).map(Number));
       setVerifiedStudentIds(verifiedIds);
 
       const topicFromApi = data.topic_covered || '';
-      if (topicFromApi) {
-        setCurrentTopicCovered(topicFromApi);
-      }
+      setCurrentTopicCovered(topicFromApi);
 
       if (dateToUse) {
         const serverStatusMap = (data.data || []).reduce((acc, r) => {
@@ -153,8 +252,8 @@ export function FacultyAttendanceProvider({ assignment, children }) {
 
         const sessions = data.sessions || [];
         setAttendanceStatusMap((prev) => {
-          // If active session or manual refresh on the same date/session, merge with existing state
-          if (activeSession || bypassCache) {
+          // Only merge partial states during live verification polling for the same batch
+          if (activeSession) {
             return {
               ...prev,
               ...serverStatusMap,
@@ -173,12 +272,14 @@ export function FacultyAttendanceProvider({ assignment, children }) {
         }
       }
     } catch (error) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) return;
+      if (reqId !== statusSeqRef.current) return;
       if (dateToUse) {
         // If offline or network error, attempt to load local draft
         if (!navigator.onLine || error.message?.includes('Failed to fetch') || error.message?.includes('NetworkError')) {
           try {
-            const draft = await getAttendanceDraft(assignment.staff_account_id, assignment.id, dateToUse, sessionToUse);
-            if (draft) {
+            const draft = await getAttendanceDraft(assignment.staff_account_id, assignment.id, dateToUse, sessionToUse, reqBatch);
+            if (draft && reqId === statusSeqRef.current && Number(selectedBatchRef.current) === Number(reqBatch)) {
               if (draft.status_map) setAttendanceStatusMap(draft.status_map);
               if (draft.topic) setCurrentTopicCovered(draft.topic);
             }
@@ -190,9 +291,11 @@ export function FacultyAttendanceProvider({ assignment, children }) {
         }
       }
     } finally {
-      setStatusLoading(false);
+      if (!controller.signal.aborted && reqId === statusSeqRef.current) {
+        setStatusLoading(false);
+      }
     }
-  }, [assignment, selectedDate, selectedSession, activeSession]);
+  }, [assignment, selectedDate, selectedSession, selectedBatch, activeSession]);
 
   const refreshPendingSyncs = useCallback(async () => {
     try {
@@ -253,6 +356,10 @@ export function FacultyAttendanceProvider({ assignment, children }) {
 
   const startSession = async () => {
     if (!assignment?.id) return;
+    if (isBatchBlocked) {
+      toast.error(`No published Batch ${selectedBatch} allocation exists. Configure and publish batches before starting a batch session.`);
+      return;
+    }
 
     let latitude = null;
     let longitude = null;
@@ -363,6 +470,14 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       toast.error('Cannot mark attendance: Assignment is inactive or selected date is not a valid working day.');
       return;
     }
+    if (!isRosterReady || loading) {
+      toast.error('Roster is still loading for this batch scope.');
+      return;
+    }
+    if (isBatchBlocked) {
+      toast.error(`No published Batch ${selectedBatch} allocation exists for this subject. Configure and publish allocations first.`);
+      return;
+    }
     // Prevent conflicting rapid updates on the same student
     if (updatingStudentsRef.current.has(studentId)) {
       return;
@@ -395,7 +510,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       : null;
 
     try {
-      const cacheKey = `${selectedDate}-${selectedSession}`;
+      const cacheKey = `${assignment.id}-${selectedDate}-${selectedSession}-B${selectedBatch}`;
       delete attendanceCacheRef.current[cacheKey];
 
       const res = await fetch('/api/staff/faculty/attendance', {
@@ -405,6 +520,8 @@ export function FacultyAttendanceProvider({ assignment, children }) {
           assignment_id: assignment.id,
           date: selectedDate,
           session: selectedSession,
+          batch_number: selectedBatch,
+          allocation_id: batchAllocationMeta?.allocation_id || null,
           topic_covered: cleanTopic,
           attendance_data: attendanceData,
         }),
@@ -441,13 +558,21 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       updatingStudentsRef.current.delete(studentId);
       setUpdatingStudentIds(new Set(updatingStudentsRef.current));
     }
-  }, [assignment, selectedDate, selectedSession, dateValidation?.isValid, attendanceStatusMap, baseStudents, currentTopicCovered, existingSessionsForSelectedDate]);
+  }, [assignment, selectedDate, selectedSession, selectedBatch, batchAllocationMeta, isBatchBlocked, isRosterReady, loading, dateValidation?.isValid, attendanceStatusMap, baseStudents, currentTopicCovered, existingSessionsForSelectedDate]);
 
   const toggleAttendanceStatus = cycleStudentStatus;
 
   const confirmBulkAttendance = useCallback(async (targetStatus) => {
     if (!assignment?.id || !assignment.is_active || !selectedDate || !dateValidation?.isValid) {
       toast.error('Cannot mark attendance: Assignment is inactive or selected date is not a valid working day.');
+      return;
+    }
+    if (!isRosterReady || loading || baseStudents.length === 0) {
+      toast.error('Please wait for the roster to finish loading for the selected attendance scope.');
+      return;
+    }
+    if (isBatchBlocked) {
+      toast.error(`No published Batch ${selectedBatch} allocation exists for this subject. Configure and publish allocations first.`);
       return;
     }
     if (bulkSubmitting || submitting) return;
@@ -478,7 +603,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       : null;
 
     try {
-      const cacheKey = `${selectedDate}-${selectedSession}`;
+      const cacheKey = `${assignment.id}-${selectedDate}-${selectedSession}-B${selectedBatch}`;
       delete attendanceCacheRef.current[cacheKey];
 
       const res = await fetch('/api/staff/faculty/attendance', {
@@ -488,6 +613,8 @@ export function FacultyAttendanceProvider({ assignment, children }) {
           assignment_id: assignment.id,
           date: selectedDate,
           session: selectedSession,
+          batch_number: selectedBatch,
+          allocation_id: batchAllocationMeta?.allocation_id || null,
           topic_covered: cleanTopic,
           attendance_data: attendanceData,
         }),
@@ -522,7 +649,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
     } finally {
       setBulkSubmitting(false);
     }
-  }, [assignment, selectedDate, selectedSession, dateValidation?.isValid, bulkSubmitting, submitting, attendanceStatusMap, baseStudents, currentTopicCovered, existingSessionsForSelectedDate]);
+  }, [assignment, selectedDate, selectedSession, selectedBatch, batchAllocationMeta, isBatchBlocked, isRosterReady, loading, dateValidation?.isValid, bulkSubmitting, submitting, attendanceStatusMap, baseStudents, currentTopicCovered, existingSessionsForSelectedDate]);
 
   const setAllAttendanceStatus = useCallback((status) => {
     setAttendanceStatusMap((prev) => {
@@ -595,6 +722,14 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       toast.error('Select a valid WORKING day from the calendar.', { id: 'attendance-save' });
       return;
     }
+    if (!isRosterReady || loading || baseStudents.length === 0) {
+      toast.error('Roster is still loading for this scope. Please wait before saving.', { id: 'attendance-save' });
+      return;
+    }
+    if (isBatchBlocked) {
+      toast.error(`No published Batch ${selectedBatch} allocation exists. Configure and publish allocations first.`, { id: 'attendance-save' });
+      return;
+    }
 
     const attendanceData = baseStudents.map((s) => ({
       student_id: s.id,
@@ -615,7 +750,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
     toast.loading('Saving attendance...', { id: 'attendance-save' });
 
     try {
-      const cacheKey = `${selectedDate}-${selectedSession}`;
+      const cacheKey = `${assignment.id}-${selectedDate}-${selectedSession}-B${selectedBatch}`;
       delete attendanceCacheRef.current[cacheKey];
 
       const res = await fetch('/api/staff/faculty/attendance', {
@@ -626,6 +761,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
           date: selectedDate,
           session: selectedSession,
           batch_number: selectedBatch,
+          allocation_id: batchAllocationMeta?.allocation_id || null,
           topic_covered: cleanTopic,
           copied_from_session_id: reusedSessionInfo?.source_session?.session_id || null,
           attendance_data: attendanceData,
@@ -637,6 +773,8 @@ export function FacultyAttendanceProvider({ assignment, children }) {
             subject_name: assignment.subject_name,
             date: selectedDate,
             session: selectedSession,
+            batch_number: selectedBatch,
+            allocation_id: batchAllocationMeta?.allocation_id || null,
             topic_covered: cleanTopic,
             copied_from_session_id: reusedSessionInfo?.source_session?.session_id || null,
             attendance_data: attendanceData,
@@ -662,7 +800,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
 
       // Clear draft on successful save
       try {
-        await clearAttendanceDraft(assignment.staff_account_id, assignment.id, selectedDate, selectedSession);
+        await clearAttendanceDraft(assignment.staff_account_id, assignment.id, selectedDate, selectedSession, selectedBatch);
         setIsDraftDirty(false);
       } catch (_e) {
         // Silently continue if draft cleanup fails
@@ -683,6 +821,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
           assignmentId: assignment.id,
           date: selectedDate,
           session: selectedSession,
+          batchNumber: selectedBatch,
           initialTopic: ''
         });
       } else {
@@ -706,7 +845,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
     } finally {
       setSubmitting(false);
     }
-  }, [assignment, baseStudents, attendanceStatusMap, dateValidation?.isValid, selectedDate, selectedSession, activeSession, endSession, refreshPendingSyncs, currentTopicCovered, fetchAttendanceStatus, submitting, reusedSessionInfo]);
+  }, [assignment, baseStudents, attendanceStatusMap, dateValidation?.isValid, selectedDate, selectedSession, selectedBatch, batchAllocationMeta, isBatchBlocked, isRosterReady, loading, activeSession, endSession, refreshPendingSyncs, currentTopicCovered, fetchAttendanceStatus, submitting, reusedSessionInfo]);
 
   const handleDeleteAttendance = useCallback(async () => {
     if (!assignment?.id) return;
@@ -715,14 +854,15 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       return;
     }
 
-    if (!window.confirm(`Are you sure you want to delete attendance for Session ${selectedSession} on ${selectedDate}?`)) {
+    const batchLabel = selectedBatch > 0 ? ` (Batch ${selectedBatch})` : '';
+    if (!window.confirm(`Are you sure you want to delete attendance for Session ${selectedSession}${batchLabel} on ${selectedDate}?`)) {
       return;
     }
 
     setSubmitting(true);
     try {
       const res = await fetch(
-        `/api/staff/faculty/attendance?assignment_id=${assignment.id}&date=${selectedDate}&session=${selectedSession}`,
+        `/api/staff/faculty/attendance?assignment_id=${assignment.id}&date=${selectedDate}&session=${selectedSession}&batch=${selectedBatch}`,
         {
           method: 'DELETE',
         },
@@ -732,25 +872,25 @@ export function FacultyAttendanceProvider({ assignment, children }) {
 
       toast.success('Attendance deleted successfully');
 
-      // Clear draft for this session
+      // Clear draft for this session & batch
       try {
-        await clearAttendanceDraft(assignment.staff_account_id, assignment.id, selectedDate, selectedSession);
+        await clearAttendanceDraft(assignment.staff_account_id, assignment.id, selectedDate, selectedSession, selectedBatch);
         setIsDraftDirty(false);
       } catch (_e) {
         // Silently continue if draft cleanup fails
       }
 
-      const cacheKey = `${selectedDate}-${selectedSession}`;
+      const cacheKey = `${assignment.id}-${selectedDate}-${selectedSession}-B${selectedBatch}`;
       delete attendanceCacheRef.current[cacheKey];
 
-      await fetchAttendanceStatus();
+      await fetchAttendanceStatus(selectedDate, selectedSession, true);
       setSelectedSession(1);
     } catch (error) {
       toast.error(error.message);
     } finally {
       setSubmitting(false);
     }
-  }, [assignment, fetchAttendanceStatus, selectedDate, selectedSession]);
+  }, [assignment, fetchAttendanceStatus, selectedDate, selectedSession, selectedBatch]);
 
   const handleCalendarSelect = useCallback((dateStr, info) => {
     setSelectedDate(dateStr);
@@ -833,6 +973,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
           assignmentId: assignment.id,
           date: selectedDate,
           session: selectedSession,
+          batchNumber: selectedBatch,
           topic: currentTopicCovered,
           statusMap: attendanceStatusMap,
           dayInfo,
@@ -850,7 +991,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
         clearTimeout(autoSaveTimerRef.current);
       }
     };
-  }, [attendanceStatusMap, currentTopicCovered, selectedDate, selectedSession, assignment?.id, assignment?.staff_account_id, dayInfo, dateValidation]);
+  }, [attendanceStatusMap, currentTopicCovered, selectedDate, selectedSession, selectedBatch, assignment?.id, assignment?.staff_account_id, dayInfo, dateValidation]);
 
   // --- SYNCS (useEffect) ---
 
@@ -893,35 +1034,41 @@ export function FacultyAttendanceProvider({ assignment, children }) {
   useEffect(() => {
     let isCancelled = false;
     const init = async () => {
-      setSelectedDate(null);
-      setSelectedSession(1);
+      if (statusAbortRef.current) {
+        statusAbortRef.current.abort();
+        statusAbortRef.current = null;
+      }
+      ++statusSeqRef.current;
+      setBaseStudents([]);
+      setLoadedBatchScope(null);
+      setBatchAllocationMeta(null);
       setAttendanceStatusMap({});
       setCurrentTopicCovered('');
       setExistingSessionsForSelectedDate([]);
-      setDayInfo(null);
-      setDateValidation({
-        isValid: false,
-        message: 'Select a WORKING day from the academic calendar.',
-      });
-      attendanceCacheRef.current = {};
+      setVerifiedStudentIds(new Set());
       setActiveSession(null);
 
       await fetchBaseStudents();
+      if (isCancelled) return;
       await fetchActiveSession();
+      if (isCancelled) return;
 
-      // Check for saved local draft to restore unfinished session
+      // Only auto-restore an unchosen date's draft (never hijack an already-selected date when switching batches)
       try {
-        const latestDraft = await getLatestAttendanceDraft(assignment?.staff_account_id, assignment?.id);
+        const latestDraft = await getLatestAttendanceDraft(assignment?.staff_account_id, assignment?.id, selectedBatch);
         if (latestDraft && !isCancelled && latestDraft.date) {
-          setSelectedDate(latestDraft.date);
-          setSelectedSession(latestDraft.session || 1);
-          if (latestDraft.day_info) setDayInfo(latestDraft.day_info);
-          if (latestDraft.date_validation) setDateValidation(latestDraft.date_validation);
-          if (latestDraft.topic) setCurrentTopicCovered(latestDraft.topic);
-          if (latestDraft.status_map && Object.keys(latestDraft.status_map).length > 0) {
-            setAttendanceStatusMap(latestDraft.status_map);
-            setIsDraftDirty(Boolean(latestDraft.is_dirty));
-            toast.success(`Restored draft for ${latestDraft.date} (Session ${latestDraft.session || 1})`, { id: 'draft-restored', duration: 4000 });
+          const activeDate = selectedDateRef.current;
+          if (!activeDate || activeDate === latestDraft.date) {
+            if (!activeDate) setSelectedDate(latestDraft.date);
+            if (!activeDate) setSelectedSession(latestDraft.session || 1);
+            if (!activeDate && latestDraft.day_info) setDayInfo(latestDraft.day_info);
+            if (!activeDate && latestDraft.date_validation) setDateValidation(latestDraft.date_validation);
+            if (latestDraft.topic) setCurrentTopicCovered(latestDraft.topic);
+            if (latestDraft.status_map && Object.keys(latestDraft.status_map).length > 0) {
+              setAttendanceStatusMap(latestDraft.status_map);
+              setIsDraftDirty(Boolean(latestDraft.is_dirty));
+              toast.success(`Restored draft for ${latestDraft.date} (Session ${latestDraft.session || 1})`, { id: 'draft-restored', duration: 4000 });
+            }
           }
         }
       } catch (draftErr) {
@@ -929,10 +1076,16 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       }
     };
     init();
-    return () => { isCancelled = true; };
-  }, [assignment, fetchBaseStudents, fetchActiveSession]);
+    return () => {
+      isCancelled = true;
+      if (studentsAbortRef.current) studentsAbortRef.current.abort();
+      if (sessionAbortRef.current) sessionAbortRef.current.abort();
+      if (statusAbortRef.current) statusAbortRef.current.abort();
+    };
+  }, [assignment, fetchBaseStudents, fetchActiveSession, selectedBatch]);
 
   useEffect(() => {
+    if (!isRosterReady) return;
     const fetchStatus = async () => {
       if (selectedDate) {
         await fetchAttendanceStatus();
@@ -943,7 +1096,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
       }
     };
     fetchStatus();
-  }, [selectedDate, selectedSession, fetchAttendanceStatus]);
+  }, [selectedDate, selectedSession, isRosterReady, fetchAttendanceStatus]);
 
   // Polling fallback: While activeSession is live, refresh verification logs every 5s so attendance works even if Realtime (WebSocket) is offline/degraded.
   useEffect(() => {
@@ -959,7 +1112,7 @@ export function FacultyAttendanceProvider({ assignment, children }) {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReusedSessionInfo(null);
-  }, [selectedDate, selectedSession]);
+  }, [selectedDate, selectedSession, selectedBatch]);
 
   // --- DERIVED STATE (useMemo) ---
 
@@ -977,6 +1130,9 @@ export function FacultyAttendanceProvider({ assignment, children }) {
     selectedBatch,
     setSelectedBatch,
     isLabSubject,
+    batchAllocationMeta,
+    isBatchBlocked,
+    isRosterReady,
     baseStudents,
     attendanceStatusMap,
     setAttendanceStatus,

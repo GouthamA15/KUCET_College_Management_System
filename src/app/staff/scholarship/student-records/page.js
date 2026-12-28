@@ -227,7 +227,7 @@ function StudentRecordsContent() {
         setScholarshipProceedings(Array.isArray(payload.scholarship_proceedings) ? payload.scholarship_proceedings : []);
         setStudentPayments(Array.isArray(payload.student_payments) ? payload.student_payments : []);
 
-        const list = deriveYearsFromAdmission(String(payload?.student?.admission_year || ''));
+        const list = deriveYearsFromAdmission(String(payload?.student?.admission_year || ''), payload?.student?.roll_no || currentRoll);
         setField('yearList', list);
         const urls = list.map(y => `/api/staff/scholarship/summary/${encodeURIComponent(currentRoll)}?year=${encodeURIComponent(y)}`);
         const results = await Promise.allSettled(urls.map(u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null)));
@@ -251,7 +251,7 @@ function StudentRecordsContent() {
           setField('summariesByYear', payload.year_records);
           setField('expandedByYear', years.reduce((acc, y) => { acc[y] = false; return acc; }, { /* empty */ }));
         } else {
-          const list = deriveYearsFromAdmission(String(payload?.student?.admission_year || ''));
+          const list = deriveYearsFromAdmission(String(payload?.student?.admission_year || ''), payload?.student?.roll_no || '');
           setField('yearList', list);
           setField('expandedByYear', list.reduce((acc, y) => { acc[y] = false; return acc; }, { /* empty */ }));
         }
@@ -264,7 +264,17 @@ function StudentRecordsContent() {
     }
   };
 
-  function deriveYearsFromAdmission(period) {
+  function deriveYearsFromAdmission(period, rollNo = '') {
+    const parsed = rollNo ? validateRollNo(rollNo) : { isValid: false };
+    if (parsed.isValid) {
+      const start = parseInt(parsed.entryYear, 10);
+      const offsets = parsed.admissionType === 'Lateral' ? [0, 1, 2] : [0, 1, 2, 3];
+      return offsets.map(offset => {
+        const s = start + offset;
+        const e = s + 1;
+        return `${s}-${String(e).slice(-2)}`;
+      });
+    }
     const m = String(period).match(/^(\d{4})-(\d{4})$/);
     if (!m) return [];
     const start = parseInt(m[1], 10);

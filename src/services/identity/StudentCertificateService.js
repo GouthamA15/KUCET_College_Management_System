@@ -25,7 +25,7 @@ export class StudentCertificateService {
 
       const academicYear = await getCollegeAcademicYear();
       const branch = getBranchFromRoll(rollNo);
-      const { semester } = await calculateYearAndSemesterAsync(rollNo, 0);
+      const { semester } = await calculateYearAndSemesterAsync(rollNo, studentData?.academic_offset_years || 0);
 
       const classification = resolveAcademicClassification({
         rollNo,
@@ -119,7 +119,7 @@ export class StudentCertificateService {
           isValid: true,
           admissionType: parsed?.admissionType || 'Regular',
           yearsAtKucet,
-          studyYear: Math.min(4, yearsAtKucet),
+          studyYear: Math.min(4, parsed?.admissionType === 'Lateral' ? yearsAtKucet + 1 : yearsAtKucet),
           certificateFormat: isFirstYear ? 'ORDINARY' : 'PERCENTAGE',
           isFirstYearAtKucet: isFirstYear
         },
@@ -148,7 +148,7 @@ export class StudentCertificateService {
       let semester = null;
       
       if (rollNo) {
-        const semResult = await calculateYearAndSemesterAsync(rollNo, 0).catch(() => ({ yearOfStudy: null, semester: null }));
+        const semResult = await calculateYearAndSemesterAsync(rollNo, _studentData?.academic_offset_years || 0).catch(() => ({ yearOfStudy: null, semester: null }));
         yearOfStudy = semResult?.yearOfStudy || null;
         semester = semResult?.semester || null;
       }

@@ -2,10 +2,28 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import {
+  InternshipErrorBanner,
+  InternshipTableState,
+  formatZodValidationDetails,
+} from '@/components/staff/internship/shared/InternshipStateBanners';
 
-export default function CoordinatorInternshipDashboardClient() {
-  const [activeTab, setActiveTab] = useState('queues'); // 'queues' | 'opportunities' | 'companies' | 'analytics'
+const ALL_BRANCHES = ['CSE', 'IT', 'CSD', 'ECE', 'EEE', 'CIVIL', 'MECH'];
+const ALL_ACADEMIC_YEARS = ['2024-2025', '2023-2024', '2022-2023'];
+
+export default function CoordinatorInternshipDashboardClient({ initialTab = 'queues', initialQueue = 'ALL' }) {
+  const searchParams = useSearchParams();
+  const urlTab = searchParams?.get('tab');
+  const urlQueue = searchParams?.get('queue');
+  const urlSearch = searchParams?.get('search');
+
+  const [activeTab, setActiveTab] = useState(
+    urlTab && ['queues', 'opportunities', 'companies', 'analytics'].includes(urlTab) ? urlTab : initialTab
+  );
+  const [readOnly, setReadOnly] = useState(false);
   const [_loading, setLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState(null);
   const [metrics, setMetrics] = useState({
     total_internships: 0,
     pending_approvals: 0,
@@ -23,23 +41,26 @@ export default function CoordinatorInternshipDashboardClient() {
   const [coordinatorInfo, setCoordinatorInfo] = useState(null);
 
   // Queue State
-  const [queueFilter, setQueueFilter] = useState('ALL'); // 'ALL' | 'PENDING_APPROVALS' | 'INTERNAL_APPLICATIONS' | 'EXTERNAL_REGISTRATIONS' | 'WITHDRAWAL_REQUESTS' | 'PENDING_COMPLETIONS' | 'ACTION_REQUIRED' | 'UNVERIFIED_COMPANY_EXCEPTIONS'
+  const [queueFilter, setQueueFilter] = useState(urlQueue || initialQueue || 'ALL');
   const [branchFilter, setBranchFilter] = useState('ALL');
   const [yearFilter, setYearFilter] = useState('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(urlSearch || '');
   const [page, setPage] = useState(1);
   const [applicationsData, setApplicationsData] = useState({ items: [], pagination: { total: 0, totalPages: 1 } });
   const [loadingApps, setLoadingApps] = useState(false);
+  const [queueError, setQueueError] = useState(null);
 
   // Opportunities State
   const [opportunities, setOpportunities] = useState([]);
   const [loadingOpps, setLoadingOpps] = useState(false);
+  const [oppsError, setOppsError] = useState(null);
   const [showCreateOppModal, setShowCreateOppModal] = useState(false);
   const [_selectedOppForEdit, _setSelectedOppForEdit] = useState(null);
 
   // Companies State
   const [companies, setCompanies] = useState([]);
   const [loadingCompanies, setLoadingCompanies] = useState(false);
+  const [companiesError, setCompaniesError] = useState(null);
   const [companySearch, setCompanySearch] = useState('');
   const [companyStatusFilter, setCompanyStatusFilter] = useState('ALL');
   const [showCreateCompanyModal, setShowCreateCompanyModal] = useState(false);
@@ -47,15 +68,17 @@ export default function CoordinatorInternshipDashboardClient() {
   // Analytics & 8 Reports State
   const [analytics, setAnalytics] = useState(null);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState(null);
   const [selectedReportType, setSelectedReportType] = useState('branch');
   const [reportData, setReportData] = useState(null);
   const [loadingReport, setLoadingReport] = useState(false);
+  const [reportError, setReportError] = useState(null);
 
   // Action Modals
   const [selectedInternship, setSelectedInternship] = useState(null);
-  const [reviewModalData, setReviewModalData] = useState(null); // { internship, action, remarks, instructions, is_unverified_company_exception, exception_reason }
-  const [verifyModalData, setVerifyModalData] = useState(null); // { internship, action, remarks }
-  const [withdrawalReviewModalData, setWithdrawalReviewModalData] = useState(null); // { internship, action, remarks }
+  const [reviewModalData, setReviewModalData] = useState(null);
+  const [verifyModalData, setVerifyModalData] = useState(null);
+  const [withdrawalReviewModalData, setWithdrawalReviewModalData] = useState(null);
   const [showBulkZipModal, setShowBulkZipModal] = useState(false);
   const [bulkZipParams, setBulkZipParams] = useState({ branch: 'ALL', academicYear: 'ALL', status: 'ALL' });
   const [isExporting, setIsExporting] = useState(false);
@@ -63,6 +86,16 @@ export default function CoordinatorInternshipDashboardClient() {
   const [submittingAction, setSubmittingAction] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
+
+  const showSuccess = useCallback((msg) => {
+    setErrorMessage(null);
+    setStatusMessage(msg);
+  }, []);
+
+  const showError = useCallback((msg) => {
+    setStatusMessage(null);
+    setErrorMessage(msg);
+  }, []);
 
   // Opportunity Form
   const [oppForm, setOppForm] = useState({
@@ -84,10 +117,10 @@ export default function CoordinatorInternshipDashboardClient() {
     openings_count: 2,
     deadline: '',
     additional_requirements: '',
-    status: 'PUBLISHED',
+    status: 'DRAFT',
   });
 
-  // Company Form
+  // Company Form (manual creation defaults to pending verification per approved policy)
   const [companyForm, setCompanyForm] = useState({
     company_name: '',
     website: '',
@@ -96,23 +129,48 @@ export default function CoordinatorInternshipDashboardClient() {
     contact_person: '',
     contact_email: '',
     contact_phone: '',
-    auto_verify: true,
+    auto_verify: false,
   });
+
+  // Sync URL query params into state when navigating via links (INT-007)
+  const urlSyncKey = `${urlTab || ''}|${urlQueue || ''}|${urlSearch || ''}`;
+  const [prevUrlSyncKey, setPrevUrlSyncKey] = useState(urlSyncKey);
+  if (urlSyncKey !== prevUrlSyncKey) {
+    setPrevUrlSyncKey(urlSyncKey);
+    if (urlTab && ['queues', 'opportunities', 'companies', 'analytics'].includes(urlTab)) {
+      setActiveTab(urlTab);
+    }
+    if (urlQueue) {
+      setActiveTab('queues');
+      setQueueFilter(urlQueue);
+      setPage(1);
+    }
+    if (urlSearch !== null && urlSearch !== undefined && urlSearch !== '') {
+      setSearchQuery(urlSearch);
+      setPage(1);
+    }
+  }
 
   // Fetch Dashboard High-level Metrics
   const fetchDashboardMetrics = useCallback(async () => {
     try {
       setLoading(true);
+      setDashboardError(null);
       const res = await fetch('/api/staff/internship/dashboard', {
         headers: { 'Cache-Control': 'no-cache' },
       });
-      if (res.ok) {
-        const json = await res.json();
-        setMetrics(json.data.metrics || {});
-        setCoordinatorInfo(json.data.coordinator || null);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDashboardError(json.error || `Failed to load dashboard metrics (HTTP ${res.status})`);
+        return;
+      }
+      setMetrics(json.data?.metrics || {});
+      setCoordinatorInfo(json.data?.coordinator || null);
+      if (json.data?.permissions) {
+        setReadOnly(Boolean(json.data.permissions.readOnly));
       }
     } catch (err) {
-      console.error('Failed to load coordinator dashboard:', err);
+      setDashboardError(err.message || 'Network error while loading dashboard metrics');
     } finally {
       setLoading(false);
     }
@@ -122,6 +180,7 @@ export default function CoordinatorInternshipDashboardClient() {
   const fetchApplicationsQueue = useCallback(async () => {
     try {
       setLoadingApps(true);
+      setQueueError(null);
       const params = new URLSearchParams();
       params.set('page', String(page));
       params.set('limit', '20');
@@ -131,12 +190,14 @@ export default function CoordinatorInternshipDashboardClient() {
       if (searchQuery) params.set('search', searchQuery);
 
       const res = await fetch(`/api/staff/internship/applications?${params.toString()}`);
-      if (res.ok) {
-        const json = await res.json();
-        setApplicationsData(json.data || { items: [], pagination: { total: 0, totalPages: 1 } });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setQueueError(json.error || `Failed to load applications queue (HTTP ${res.status})`);
+        return;
       }
+      setApplicationsData(json.data || { items: [], pagination: { total: 0, totalPages: 1 } });
     } catch (err) {
-      console.error('Failed to load applications queue:', err);
+      setQueueError(err.message || 'Network error while loading applications queue');
     } finally {
       setLoadingApps(false);
     }
@@ -146,13 +207,16 @@ export default function CoordinatorInternshipDashboardClient() {
   const fetchOpportunities = useCallback(async () => {
     try {
       setLoadingOpps(true);
+      setOppsError(null);
       const res = await fetch('/api/staff/internship/opportunities?limit=50');
-      if (res.ok) {
-        const json = await res.json();
-        setOpportunities(json.data.items || []);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setOppsError(json.error || `Failed to load opportunities (HTTP ${res.status})`);
+        return;
       }
+      setOpportunities(json.data?.items || []);
     } catch (err) {
-      console.error('Failed to load opportunities:', err);
+      setOppsError(err.message || 'Network error while loading opportunities');
     } finally {
       setLoadingOpps(false);
     }
@@ -162,17 +226,20 @@ export default function CoordinatorInternshipDashboardClient() {
   const fetchCompanies = useCallback(async () => {
     try {
       setLoadingCompanies(true);
+      setCompaniesError(null);
       const params = new URLSearchParams();
       if (companySearch) params.set('search', companySearch);
       if (companyStatusFilter !== 'ALL') params.set('status', companyStatusFilter);
 
       const res = await fetch(`/api/staff/internship/companies?${params.toString()}`);
-      if (res.ok) {
-        const json = await res.json();
-        setCompanies(json.data.items || []);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCompaniesError(json.error || `Failed to load companies (HTTP ${res.status})`);
+        return;
       }
+      setCompanies(json.data?.items || []);
     } catch (err) {
-      console.error('Failed to load companies:', err);
+      setCompaniesError(err.message || 'Network error while loading companies');
     } finally {
       setLoadingCompanies(false);
     }
@@ -182,13 +249,16 @@ export default function CoordinatorInternshipDashboardClient() {
   const fetchAnalytics = useCallback(async () => {
     try {
       setLoadingAnalytics(true);
+      setAnalyticsError(null);
       const res = await fetch('/api/staff/internship/reports');
-      if (res.ok) {
-        const json = await res.json();
-        setAnalytics(json.data);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAnalyticsError(json.error || `Failed to load analytics (HTTP ${res.status})`);
+        return;
       }
+      setAnalytics(json.data);
     } catch (err) {
-      console.error('Failed to load analytics:', err);
+      setAnalyticsError(err.message || 'Network error while loading analytics');
     } finally {
       setLoadingAnalytics(false);
     }
@@ -198,18 +268,21 @@ export default function CoordinatorInternshipDashboardClient() {
   const fetchSelectedReport = useCallback(async (type) => {
     try {
       setLoadingReport(true);
+      setReportError(null);
       const params = new URLSearchParams();
       params.set('reportType', type);
       if (branchFilter !== 'ALL') params.set('branch', branchFilter);
       if (yearFilter !== 'ALL') params.set('academicYear', yearFilter);
 
       const res = await fetch(`/api/staff/internship/reports?${params.toString()}`);
-      if (res.ok) {
-        const json = await res.json();
-        setReportData(json.data);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReportError(json.error || `Failed to load report (HTTP ${res.status})`);
+        return;
       }
+      setReportData(json.data);
     } catch (err) {
-      console.error('Failed to load report data:', err);
+      setReportError(err.message || 'Network error while loading report');
     } finally {
       setLoadingReport(false);
     }
@@ -269,7 +342,7 @@ export default function CoordinatorInternshipDashboardClient() {
         throw new Error(json.error || 'Failed to submit review');
       }
 
-      setStatusMessage(`Application status updated: ${reviewModalData.action}`);
+      showSuccess(`Application status updated: ${reviewModalData.action}`);
       setReviewModalData(null);
       fetchApplicationsQueue();
       fetchDashboardMetrics();
@@ -277,7 +350,7 @@ export default function CoordinatorInternshipDashboardClient() {
         handleViewDetail(selectedInternship.id);
       }
     } catch (err) {
-      setErrorMessage(err.message || 'Error updating application review');
+      showError(err.message || 'Error updating application review');
     } finally {
       setSubmittingAction(false);
     }
@@ -305,7 +378,7 @@ export default function CoordinatorInternshipDashboardClient() {
         throw new Error(json.error || 'Failed to review withdrawal request');
       }
 
-      setStatusMessage(`Withdrawal request ${withdrawalReviewModalData.action.toLowerCase()}d successfully`);
+      showSuccess(`Withdrawal request ${withdrawalReviewModalData.action.toLowerCase()}d successfully`);
       setWithdrawalReviewModalData(null);
       fetchApplicationsQueue();
       fetchDashboardMetrics();
@@ -313,7 +386,7 @@ export default function CoordinatorInternshipDashboardClient() {
         handleViewDetail(selectedInternship.id);
       }
     } catch (err) {
-      setErrorMessage(err.message || 'Error updating withdrawal review');
+      showError(err.message || 'Error updating withdrawal review');
     } finally {
       setSubmittingAction(false);
     }
@@ -341,7 +414,7 @@ export default function CoordinatorInternshipDashboardClient() {
         throw new Error(json.error || 'Failed to update verification');
       }
 
-      setStatusMessage(`Completion status updated: ${verifyModalData.action}`);
+      showSuccess(`Completion status updated: ${verifyModalData.action}`);
       setVerifyModalData(null);
       fetchApplicationsQueue();
       fetchDashboardMetrics();
@@ -349,7 +422,7 @@ export default function CoordinatorInternshipDashboardClient() {
         handleViewDetail(selectedInternship.id);
       }
     } catch (err) {
-      setErrorMessage(err.message || 'Error updating completion verification');
+      showError(err.message || 'Error updating completion verification');
     } finally {
       setSubmittingAction(false);
     }
@@ -360,25 +433,72 @@ export default function CoordinatorInternshipDashboardClient() {
     e.preventDefault();
     setErrorMessage(null);
 
+    if (!oppForm.start_date) {
+      showError('Start date is required.');
+      return;
+    }
+    if (oppForm.end_date && oppForm.end_date < oppForm.start_date) {
+      showError('End date cannot be earlier than start date.');
+      return;
+    }
+
+    const payload = {
+      ...oppForm,
+      start_date: oppForm.start_date,
+      end_date: oppForm.end_date || null,
+      min_cgpa: oppForm.min_cgpa === '' ? null : oppForm.min_cgpa,
+      eligible_branches: oppForm.eligible_branches?.length ? oppForm.eligible_branches : ['ALL'],
+      eligible_academic_years: oppForm.eligible_academic_years?.length ? oppForm.eligible_academic_years : ['ALL'],
+    };
+
     try {
       setSubmittingAction(true);
       const res = await fetch('/api/staff/internship/opportunities', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(oppForm),
+        body: JSON.stringify(payload),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || 'Failed to create opportunity');
+        const fieldErrors = formatZodValidationDetails(json.details);
+        const message = fieldErrors.length > 0
+          ? `${json.error || 'Validation Error'}: ${fieldErrors.join(' | ')}`
+          : (json.error || 'Failed to create opportunity');
+        throw new Error(message);
       }
 
-      setStatusMessage('Internship opportunity successfully created and published!');
+      showSuccess(
+        oppForm.status === 'PUBLISHED'
+          ? 'Internship opportunity successfully created and published!'
+          : 'Internship opportunity saved as draft.'
+      );
       setShowCreateOppModal(false);
+      setOppForm({
+        company_id: '',
+        title: '',
+        description: '',
+        category: 'Software Engineering',
+        required_skills: '',
+        required_qualifications: '',
+        eligible_branches: ['ALL'],
+        eligible_academic_years: ['ALL'],
+        min_cgpa: '',
+        start_date: '',
+        end_date: '',
+        duration: '3 Months',
+        mode: 'HYBRID',
+        location: '',
+        stipend: '₹15,000 / month',
+        openings_count: 2,
+        deadline: '',
+        additional_requirements: '',
+        status: 'DRAFT',
+      });
       fetchOpportunities();
       fetchDashboardMetrics();
     } catch (err) {
-      setErrorMessage(err.message || 'Failed to create opportunity');
+      showError(err.message || 'Failed to create opportunity');
     } finally {
       setSubmittingAction(false);
     }
@@ -392,13 +512,16 @@ export default function CoordinatorInternshipDashboardClient() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
       });
-      if (res.ok) {
-        setStatusMessage(`Opportunity status updated to ${newStatus}`);
-        fetchOpportunities();
-        fetchDashboardMetrics();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showError(json.error || `Failed to update opportunity status to ${newStatus}`);
+        return;
       }
+      showSuccess(`Opportunity status updated to ${newStatus}`);
+      fetchOpportunities();
+      fetchDashboardMetrics();
     } catch (err) {
-      console.error('Failed to change opp status:', err);
+      showError(err.message || 'Failed to change opportunity status');
     }
   };
 
@@ -415,17 +538,31 @@ export default function CoordinatorInternshipDashboardClient() {
         body: JSON.stringify(companyForm),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || 'Failed to create company');
+        const fieldErrors = formatZodValidationDetails(json.details);
+        const message = fieldErrors.length > 0
+          ? `${json.error || 'Validation Error'}: ${fieldErrors.join(' | ')}`
+          : (json.error || 'Failed to register company');
+        throw new Error(message);
       }
 
-      setStatusMessage('Company registered and verified!');
+      showSuccess(json.message || 'Company registered and queued for verification!');
       setShowCreateCompanyModal(false);
+      setCompanyForm({
+        company_name: '',
+        website: '',
+        industry: 'Information Technology',
+        location: 'Hyderabad',
+        contact_person: '',
+        contact_email: '',
+        contact_phone: '',
+        auto_verify: false,
+      });
       fetchCompanies();
       fetchDashboardMetrics();
     } catch (err) {
-      setErrorMessage(err.message || 'Failed to create company');
+      showError(err.message || 'Failed to register company');
     } finally {
       setSubmittingAction(false);
     }
@@ -439,13 +576,16 @@ export default function CoordinatorInternshipDashboardClient() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
       });
-      if (res.ok) {
-        setStatusMessage(`Company verification status updated to ${newStatus}`);
-        fetchCompanies();
-        fetchDashboardMetrics();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showError(json.error || `Failed to update company status to ${newStatus}`);
+        return;
       }
+      showSuccess(`Company verification status updated to ${newStatus}`);
+      fetchCompanies();
+      fetchDashboardMetrics();
     } catch (err) {
-      console.error('Failed to update company:', err);
+      showError(err.message || 'Failed to update company status');
     }
   };
 
@@ -473,9 +613,9 @@ export default function CoordinatorInternshipDashboardClient() {
       a.click();
       a.remove();
       setShowBulkZipModal(false);
-      setStatusMessage('Bulk ZIP archive downloaded successfully!');
+      showSuccess('Bulk ZIP archive downloaded successfully!');
     } catch (err) {
-      setErrorMessage(err.message || 'Error exporting bulk ZIP');
+      showError(err.message || 'Error exporting bulk ZIP');
     } finally {
       setIsExporting(false);
     }
@@ -538,19 +678,32 @@ export default function CoordinatorInternshipDashboardClient() {
         </div>
       </div>
 
-      {/* Notifications */}
-      {statusMessage && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between">
+      {/* Read-Only Principal Banner */}
+      {readOnly && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+          <span>🔒</span>
+          <span>Read-Only Oversight Mode (Principal): You can view applications, statuses, analytics, and reports. Modifications are restricted to the designated Internship Coordinator.</span>
+        </div>
+      )}
+
+      {/* Dashboard Metrics Error */}
+      <InternshipErrorBanner
+        message={dashboardError}
+        onRetry={fetchDashboardMetrics}
+        onDismiss={() => setDashboardError(null)}
+      />
+
+      {/* Unified Action Notifications (never show success + error simultaneously) */}
+      {statusMessage && !errorMessage && (
+        <div role="status" className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between">
           <span>{statusMessage}</span>
           <button onClick={() => setStatusMessage(null)} className="text-emerald-700 font-bold ml-2">×</button>
         </div>
       )}
-      {errorMessage && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-medium flex items-center justify-between">
-          <span>{errorMessage}</span>
-          <button onClick={() => setErrorMessage(null)} className="text-red-700 font-bold ml-2">×</button>
-        </div>
-      )}
+      <InternshipErrorBanner
+        message={errorMessage}
+        onDismiss={() => setErrorMessage(null)}
+      />
 
       {/* Metric Cards - 10 Institutional Metrics */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -715,14 +868,16 @@ export default function CoordinatorInternshipDashboardClient() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {loadingApps ? (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center text-slate-400">Loading records...</td>
-                    </tr>
-                  ) : applicationsData.items.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center text-slate-400">No applications found in this queue.</td>
-                    </tr>
+                  {loadingApps || queueError || applicationsData.items.length === 0 ? (
+                    <InternshipTableState
+                      loading={loadingApps}
+                      error={queueError}
+                      isEmpty={!queueError && applicationsData.items.length === 0}
+                      colSpan={7}
+                      loadingText="Loading records..."
+                      emptyText="No applications found in this queue."
+                      onRetry={fetchApplicationsQueue}
+                    />
                   ) : (
                     applicationsData.items.map((row) => (
                       <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
@@ -784,7 +939,7 @@ export default function CoordinatorInternshipDashboardClient() {
                           >
                             Inspect
                           </button>
-                          {row.application_status === 'WITHDRAWAL_REQUESTED' && (
+                          {!readOnly && row.application_status === 'WITHDRAWAL_REQUESTED' && (
                             <button
                               onClick={() => setWithdrawalReviewModalData({ internship: row, action: 'APPROVE', remarks: '' })}
                               className="px-2.5 py-1 text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-500 rounded"
@@ -792,7 +947,7 @@ export default function CoordinatorInternshipDashboardClient() {
                               Withdrawal
                             </button>
                           )}
-                          {['SUBMITTED', 'UNDER_REVIEW', 'ADDITIONAL_INFO_REQUIRED'].includes(row.application_status) && (
+                          {!readOnly && ['SUBMITTED', 'UNDER_REVIEW', 'ADDITIONAL_INFO_REQUIRED'].includes(row.application_status) && (
                             <button
                               onClick={() => setReviewModalData({
                                 internship: row,
@@ -807,7 +962,7 @@ export default function CoordinatorInternshipDashboardClient() {
                               Review
                             </button>
                           )}
-                          {row.completion_status === 'SUBMITTED_FOR_VERIFICATION' && (
+                          {!readOnly && row.completion_status === 'SUBMITTED_FOR_VERIFICATION' && (
                             <button
                               onClick={() => setVerifyModalData({ internship: row, action: 'VERIFY', remarks: '' })}
                               className="px-2.5 py-1 text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded"
@@ -815,7 +970,7 @@ export default function CoordinatorInternshipDashboardClient() {
                               Verify
                             </button>
                           )}
-                          {row.completion_status === 'VERIFIED_COMPLETED' && (
+                          {!readOnly && row.completion_status === 'VERIFIED_COMPLETED' && (
                             <button
                               onClick={() => setVerifyModalData({ internship: row, action: 'REQUEST_CORRECTION', remarks: '' })}
                               className="px-2 py-1 text-[10px] font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
@@ -860,21 +1015,25 @@ export default function CoordinatorInternshipDashboardClient() {
       {/* TAB 2: OPPORTUNITIES HUB */}
       {activeTab === 'opportunities' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white p-4 rounded-xl border border-slate-200">
+          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-white p-4 rounded-xl border border-slate-200">
             <div>
               <h3 className="font-bold text-base text-slate-900">Internship Opportunities Hub</h3>
               <p className="text-xs text-slate-500">Publish college-facilitated opportunities and manage student applications.</p>
             </div>
-            <button
-              onClick={() => {
-                setShowCreateOppModal(true);
-                fetchCompanies();
-              }}
-              className="px-4 py-2 bg-[#0b3578] text-white font-bold rounded-xl text-xs hover:bg-blue-800 shadow-sm"
-            >
-              + Create New Opportunity
-            </button>
+            {!readOnly && (
+              <button
+                onClick={() => {
+                  setShowCreateOppModal(true);
+                  fetchCompanies();
+                }}
+                className="px-4 py-2 bg-[#0b3578] text-white font-bold rounded-xl text-xs hover:bg-blue-800 shadow-sm shrink-0"
+              >
+                + Create New Opportunity
+              </button>
+            )}
           </div>
+
+          <InternshipErrorBanner message={oppsError} onRetry={fetchOpportunities} onDismiss={() => setOppsError(null)} />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {loadingOpps ? (
@@ -909,9 +1068,9 @@ export default function CoordinatorInternshipDashboardClient() {
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                     <div className="space-x-1">
-                      {opp.status === 'DRAFT' && (
+                      {!readOnly && opp.status === 'DRAFT' && (
                         <button
                           onClick={() => handleSetOppStatus(opp.id, 'PUBLISHED')}
                           className="px-2.5 py-1 text-xs font-bold bg-emerald-600 text-white rounded hover:bg-emerald-500"
@@ -919,7 +1078,7 @@ export default function CoordinatorInternshipDashboardClient() {
                           Publish
                         </button>
                       )}
-                      {opp.status === 'PUBLISHED' && (
+                      {!readOnly && opp.status === 'PUBLISHED' && (
                         <button
                           onClick={() => handleSetOppStatus(opp.id, 'UNPUBLISHED')}
                           className="px-2.5 py-1 text-xs font-bold bg-slate-600 text-white rounded hover:bg-slate-500"
@@ -927,7 +1086,7 @@ export default function CoordinatorInternshipDashboardClient() {
                           Unpublish
                         </button>
                       )}
-                      {['PUBLISHED', 'DRAFT'].includes(opp.status) && (
+                      {!readOnly && ['PUBLISHED', 'DRAFT'].includes(opp.status) && (
                         <button
                           onClick={() => handleSetOppStatus(opp.id, 'CLOSED')}
                           className="px-2.5 py-1 text-xs font-bold bg-amber-600 text-white rounded hover:bg-amber-500"
@@ -976,13 +1135,17 @@ export default function CoordinatorInternshipDashboardClient() {
               />
             </div>
 
-            <button
-              onClick={() => setShowCreateCompanyModal(true)}
-              className="px-4 py-2 bg-[#0b3578] text-white font-bold rounded-xl text-xs hover:bg-blue-800"
-            >
-              + Add Organization
-            </button>
+            {!readOnly && (
+              <button
+                onClick={() => setShowCreateCompanyModal(true)}
+                className="px-4 py-2 bg-[#0b3578] text-white font-bold rounded-xl text-xs hover:bg-blue-800"
+              >
+                + Add Organization
+              </button>
+            )}
           </div>
+
+          <InternshipErrorBanner message={companiesError} onRetry={fetchCompanies} onDismiss={() => setCompaniesError(null)} />
 
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto">
@@ -1028,7 +1191,7 @@ export default function CoordinatorInternshipDashboardClient() {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right space-x-1">
-                          {c.verification_status === 'PENDING_VERIFICATION' && (
+                          {!readOnly && c.verification_status === 'PENDING_VERIFICATION' && (
                             <>
                               <button
                                 onClick={() => handleVerifyCompanyAction(c.id, 'VERIFIED')}
@@ -1110,6 +1273,9 @@ export default function CoordinatorInternshipDashboardClient() {
               </button>
             </div>
           </div>
+
+          <InternshipErrorBanner message={reportError} onRetry={() => fetchSelectedReport(selectedReportType)} onDismiss={() => setReportError(null)} />
+          <InternshipErrorBanner message={analyticsError} onRetry={fetchAnalytics} onDismiss={() => setAnalyticsError(null)} />
 
           {/* Dynamic 8-Report Table */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -1305,6 +1471,7 @@ export default function CoordinatorInternshipDashboardClient() {
               </div>
 
               {/* Coordinator Action Buttons */}
+              {!readOnly && (
               <div className="pt-4 border-t border-slate-100 flex flex-wrap justify-end gap-2">
                 {selectedInternship.application_status === 'WITHDRAWAL_REQUESTED' && (
                   <button
@@ -1392,6 +1559,7 @@ export default function CoordinatorInternshipDashboardClient() {
                   </button>
                 )}
               </div>
+              )}
             </div>
           </div>
         </div>
@@ -1667,7 +1835,7 @@ export default function CoordinatorInternshipDashboardClient() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Opportunity Title *</label>
                   <input
@@ -1703,7 +1871,40 @@ export default function CoordinatorInternshipDashboardClient() {
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Start Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={oppForm.start_date}
+                    onChange={(e) => setOppForm(p => ({ ...p, start_date: e.target.value }))}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">End Date (Optional)</label>
+                  <input
+                    type="date"
+                    min={oppForm.start_date || undefined}
+                    value={oppForm.end_date}
+                    onChange={(e) => setOppForm(p => ({ ...p, end_date: e.target.value }))}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Application Deadline *</label>
+                  <input
+                    type="date"
+                    required
+                    value={oppForm.deadline}
+                    onChange={(e) => setOppForm(p => ({ ...p, deadline: e.target.value }))}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Mode *</label>
                   <select
@@ -1717,29 +1918,41 @@ export default function CoordinatorInternshipDashboardClient() {
                   </select>
                 </div>
                 <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Duration</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 3 Months"
+                    value={oppForm.duration}
+                    onChange={(e) => setOppForm(p => ({ ...p, duration: e.target.value }))}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Location</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Hyderabad / Remote"
+                    value={oppForm.location}
+                    onChange={(e) => setOppForm(p => ({ ...p, location: e.target.value }))}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Min CGPA</label>
                   <input
                     type="number"
                     step="0.1"
+                    min="0"
+                    max="10"
                     placeholder="e.g. 7.5"
                     value={oppForm.min_cgpa}
                     onChange={(e) => setOppForm(p => ({ ...p, min_cgpa: e.target.value }))}
                     className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Deadline *</label>
-                  <input
-                    type="date"
-                    required
-                    value={oppForm.deadline}
-                    onChange={(e) => setOppForm(p => ({ ...p, deadline: e.target.value }))}
-                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Stipend</label>
                   <input
@@ -1761,6 +1974,98 @@ export default function CoordinatorInternshipDashboardClient() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Eligible Branches</label>
+                  <div className="flex flex-wrap gap-1.5 p-2 border border-slate-200 rounded-lg bg-slate-50">
+                    {['ALL', ...ALL_BRANCHES].map((branch) => {
+                      const selected = oppForm.eligible_branches.includes(branch);
+                      return (
+                        <button
+                          key={branch}
+                          type="button"
+                          onClick={() => {
+                            setOppForm((p) => {
+                              if (branch === 'ALL') return { ...p, eligible_branches: ['ALL'] };
+                              const next = p.eligible_branches.filter((b) => b !== 'ALL');
+                              const updated = next.includes(branch) ? next.filter((b) => b !== branch) : [...next, branch];
+                              return { ...p, eligible_branches: updated.length ? updated : ['ALL'] };
+                            });
+                          }}
+                          className={`px-2 py-1 rounded text-[11px] font-bold border ${
+                            selected ? 'bg-[#0b3578] text-white border-[#0b3578]' : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          {branch}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Eligible Academic Years</label>
+                  <div className="flex flex-wrap gap-1.5 p-2 border border-slate-200 rounded-lg bg-slate-50">
+                    {['ALL', ...ALL_ACADEMIC_YEARS].map((yr) => {
+                      const selected = oppForm.eligible_academic_years.includes(yr);
+                      return (
+                        <button
+                          key={yr}
+                          type="button"
+                          onClick={() => {
+                            setOppForm((p) => {
+                              if (yr === 'ALL') return { ...p, eligible_academic_years: ['ALL'] };
+                              const next = p.eligible_academic_years.filter((y) => y !== 'ALL');
+                              const updated = next.includes(yr) ? next.filter((y) => y !== yr) : [...next, yr];
+                              return { ...p, eligible_academic_years: updated.length ? updated : ['ALL'] };
+                            });
+                          }}
+                          className={`px-2 py-1 rounded text-[11px] font-bold border ${
+                            selected ? 'bg-[#0b3578] text-white border-[#0b3578]' : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          {yr}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Required Skills</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. React, Node.js, SQL"
+                    value={oppForm.required_skills}
+                    onChange={(e) => setOppForm(p => ({ ...p, required_skills: e.target.value }))}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Publication Status</label>
+                  <select
+                    value={oppForm.status}
+                    onChange={(e) => setOppForm(p => ({ ...p, status: e.target.value }))}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg font-bold"
+                  >
+                    <option value="DRAFT">Save as Draft (Hidden from students)</option>
+                    <option value="PUBLISHED">Publish Immediately</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Qualifications / Eligibility Notes</label>
+                <input
+                  type="text"
+                  placeholder="e.g. B.Tech 3rd/4th year with no active backlogs"
+                  value={oppForm.required_qualifications}
+                  onChange={(e) => setOppForm(p => ({ ...p, required_qualifications: e.target.value }))}
+                  className="w-full text-xs px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+
               <div className="flex justify-end gap-2 pt-3">
                 <button
                   type="button"
@@ -1774,7 +2079,7 @@ export default function CoordinatorInternshipDashboardClient() {
                   disabled={submittingAction}
                   className="px-5 py-2 text-xs font-bold text-white bg-[#0b3578] hover:bg-blue-800 rounded-lg disabled:opacity-50"
                 >
-                  {submittingAction ? 'Publishing...' : 'Create & Publish'}
+                  {submittingAction ? 'Saving...' : (oppForm.status === 'PUBLISHED' ? 'Create & Publish' : 'Save Draft')}
                 </button>
               </div>
             </form>
@@ -1802,7 +2107,7 @@ export default function CoordinatorInternshipDashboardClient() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Website</label>
                   <input
@@ -1849,7 +2154,7 @@ export default function CoordinatorInternshipDashboardClient() {
                   disabled={submittingAction}
                   className="px-5 py-2 text-xs font-bold text-white bg-[#0b3578] hover:bg-blue-800 rounded-lg disabled:opacity-50"
                 >
-                  {submittingAction ? 'Saving...' : 'Save & Verify'}
+                  {submittingAction ? 'Saving...' : 'Register for Verification'}
                 </button>
               </div>
             </form>

@@ -159,27 +159,55 @@ export async function POST(req) {
         if (encryptedData.aadhaar_no) encryptedData.aadhaar_no = encrypt(encryptedData.aadhaar_no);
     }
     
-    // Validate file sizes for any provided base64 data URIs
-    const MAX_FILE_BYTES = 1048576; // 1 MB (1,048,576 bytes)
-    const validateDataUri = (dataUri, label) => {
-      if (typeof dataUri === 'string' && dataUri.startsWith('data:')) {
-        const base64Data = dataUri.split(',')[1] || '';
-        const byteLength = Math.ceil((base64Data.length * 3) / 4) - (base64Data.endsWith('==') ? 2 : base64Data.endsWith('=') ? 1 : 0);
-        if (byteLength > MAX_FILE_BYTES) {
-          throw new Error(`${label} exceeds the maximum allowed size of 1 MB (1,048,576 bytes). Current: ${(byteLength / (1024 * 1024)).toFixed(2)} MB.`);
-        }
-      }
-    };
+    // Validate & normalize profile photo and signature via centralized pipeline
+    const {
+      validateAndNormalizeStudentMedia,
+      isValidationPersistable,
+      buildValidationErrorPayload,
+      toNormalizedDataUri,
+    } = await import('@/services/media/StudentMediaValidationService');
 
-    try {
-      if (signature && signature !== 'REMOVE') validateDataUri(signature, 'Signature image');
-      if (pfp && pfp !== 'REMOVE') validateDataUri(pfp, 'Profile photo');
-      if (proof) validateDataUri(proof, 'Proof document');
-    } catch (valErr) {
-      return apiError(valErr.message, 400);
+    let validatedSignature = null;
+    if (signature && signature !== 'REMOVE') {
+      const sigVal = await validateAndNormalizeStudentMedia(signature, {
+        type: 'signature',
+        source: 'student_profile_request',
+      });
+      if (!isValidationPersistable(sigVal)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(sigVal, 'Signature')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      validatedSignature = sigVal;
     }
 
-    // Upload images to Cloudinary / Local storage if provided
+    let validatedPfp = null;
+    if (pfp && pfp !== 'REMOVE') {
+      const pfpVal = await validateAndNormalizeStudentMedia(pfp, {
+        type: 'photo',
+        source: 'student_profile_request',
+      });
+      if (!isValidationPersistable(pfpVal)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(pfpVal, 'Photograph')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      validatedPfp = pfpVal;
+    }
+
+    // Validate proof file size if provided (proof may be PDF or image)
+    const MAX_FILE_BYTES = 1048576; // 1 MB (1,048,576 bytes)
+    if (proof && typeof proof === 'string' && proof.startsWith('data:')) {
+      const base64Data = proof.split(',')[1] || '';
+      const byteLength = Math.ceil((base64Data.length * 3) / 4) - (base64Data.endsWith('==') ? 2 : base64Data.endsWith('=') ? 1 : 0);
+      if (byteLength > MAX_FILE_BYTES) {
+        return apiError(`Proof document exceeds the maximum allowed size of 1 MB (1,048,576 bytes). Current: ${(byteLength / (1024 * 1024)).toFixed(2)} MB.`, 400);
+      }
+    }
+
+    // Upload normalized images to Cloudinary / Local storage if provided
     const { STORAGE_FOLDERS } = await import('@/lib/storage-config');
     let signatureUrl = null;
     let pfpUrl = null;
@@ -189,14 +217,14 @@ export async function POST(req) {
       if (signature) {
         if (signature === 'REMOVE') signatureUrl = 'REMOVE';
         else {
-          const res = await storage.upload(signature, STORAGE_FOLDERS.REQUESTS_SIGNATURES);
+          const res = await storage.upload(toNormalizedDataUri(validatedSignature), STORAGE_FOLDERS.REQUESTS_SIGNATURES);
           signatureUrl = typeof res === 'string' ? res : res?.path;
         }
       }
       if (pfp) {
         if (pfp === 'REMOVE') pfpUrl = 'REMOVE';
         else {
-          const res = await storage.upload(pfp, STORAGE_FOLDERS.REQUESTS_PFP);
+          const res = await storage.upload(toNormalizedDataUri(validatedPfp), STORAGE_FOLDERS.REQUESTS_PFP);
           pfpUrl = typeof res === 'string' ? res : res?.path;
         }
       }
@@ -205,8 +233,8 @@ export async function POST(req) {
         proofUrl = typeof res === 'string' ? res : res?.path;
       }
     } catch (uploadError) {
-      if (signatureUrl) await storage.delete(signatureUrl).catch(e => logger.error(e, 'Rollback signature failed'));
-      if (pfpUrl) await storage.delete(pfpUrl).catch(e => logger.error(e, 'Rollback pfp failed'));
+      if (signatureUrl && signatureUrl !== 'REMOVE') await storage.delete(signatureUrl).catch(e => logger.error(e, 'Rollback signature failed'));
+      if (pfpUrl && pfpUrl !== 'REMOVE') await storage.delete(pfpUrl).catch(e => logger.error(e, 'Rollback pfp failed'));
       if (proofUrl) await storage.delete(proofUrl).catch(e => logger.error(e, 'Rollback proof failed'));
       throw new Error(`Upload failed: ${uploadError.message}`);
     }

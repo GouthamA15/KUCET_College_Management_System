@@ -1,7 +1,7 @@
 import logger from '@/lib/logger';
 import { db } from '@/db';
-import { staffAccounts } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { staffAccounts, userSessions, refreshTokens } from '@/db/schema';
+import { eq, and, isNull } from 'drizzle-orm';
 import { apiResponse, apiError, getAuthUser } from '@/lib/api-utils';
 import bcrypt from 'bcrypt';
 
@@ -56,6 +56,11 @@ export async function POST(req) {
     const hashedPassword = await bcrypt.hash(newPassword, SALT_ROUNDS);
 
     const now = new Date();
+    const staffMeta = await db.query.staffAccounts.findFirst({
+      where: eq(staffAccounts.email, user.email),
+      columns: { id: true }
+    });
+
     await db.update(staffAccounts)
       .set({ 
         password_hash: hashedPassword,
@@ -63,20 +68,36 @@ export async function POST(req) {
       })
       .where(eq(staffAccounts.email, user.email));
 
-    // Log Security Event
-    const fullStaff = await db.query.staffAccounts.findFirst({
-      where: eq(staffAccounts.email, user.email),
-      columns: { id: true }
-    });
+    // Revoke existing sessions & refresh tokens for security after password change
+    if (staffMeta?.id) {
+      await db.update(userSessions)
+        .set({ is_revoked: true })
+        .where(and(
+          eq(userSessions.user_id, staffMeta.id),
+          eq(userSessions.user_type, 'STAFF')
+        ));
+
+      for (const uid of [user.email, String(staffMeta.id)]) {
+        await db.update(refreshTokens)
+          .set({ revoked_at: now })
+          .where(and(
+            eq(refreshTokens.user_id, uid),
+            eq(refreshTokens.user_type, 'staff'),
+            isNull(refreshTokens.revoked_at)
+          ));
+      }
+    }
 
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0] || 'anonymous';
     const SecurityService = (await import('@/services/SecurityService')).default;
-    await SecurityService.logSecurityEvent({
-      userType: 'STAFF',
-      userId: fullStaff.id,
-      eventType: 'PASSWORD_CHANGED',
-      ipAddress: ip
-    });
+    if (staffMeta?.id) {
+      await SecurityService.logSecurityEvent({
+        userType: 'STAFF',
+        userId: staffMeta.id,
+        eventType: 'PASSWORD_CHANGED',
+        ipAddress: ip
+      });
+    }
 
     return apiResponse({ message: 'Password changed successfully' });
   } catch (error) {

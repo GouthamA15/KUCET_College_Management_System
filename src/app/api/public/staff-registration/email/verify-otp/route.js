@@ -3,11 +3,20 @@ import { db } from '@/db';
 import { otpCodes } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { SignJWT } from 'jose';
+import { checkRateLimit, getTieredKey } from '@/lib/rate-limit';
 import { logger } from '@/lib/logger';
 
 export async function POST(req) {
   try {
-    const body = await req.json();
+    const ipLimit = await checkRateLimit(getTieredKey(req, 'staff_reg_verify_otp_ip'), 10, 900, { failClosed: true });
+    if (!ipLimit.success) {
+      return NextResponse.json(
+        { success: false, message: 'Too many verification attempts. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': '900' } }
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
     const { email, otp } = body;
 
     if (!email || !otp) {
@@ -16,11 +25,19 @@ export async function POST(req) {
 
     const cleanEmail = email.trim().toLowerCase();
 
+    const acctLimit = await checkRateLimit(`staff_reg_verify_otp_email:${cleanEmail}`, 6, 900, { failClosed: true });
+    if (!acctLimit.success) {
+      return NextResponse.json(
+        { success: false, message: 'Too many invalid OTP attempts. Please request a new OTP later.' },
+        { status: 429, headers: { 'Retry-After': '900' } }
+      );
+    }
+
     // Check OTP
     const existing = await db.select().from(otpCodes)
       .where(and(
         eq(otpCodes.identifier, cleanEmail),
-        eq(otpCodes.otp_code, otp.trim())
+        eq(otpCodes.otp_code, String(otp).trim())
       )).limit(1);
 
     if (existing.length === 0) {
@@ -43,7 +60,7 @@ export async function POST(req) {
       jwtSecret = 'fallback-secret-do-not-use';
     }
     const secret = new TextEncoder().encode(jwtSecret);
-    
+
     const verificationToken = await new SignJWT({ verifiedEmail: cleanEmail, purpose: 'staff_registration_email' })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()

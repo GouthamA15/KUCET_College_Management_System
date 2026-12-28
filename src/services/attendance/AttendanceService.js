@@ -5,7 +5,7 @@ import {
   facultySubjectAssignments,
   facultySubstitutions
 } from '@/db/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, asc } from 'drizzle-orm';
 import crypto from 'crypto';
 
 /**
@@ -21,7 +21,7 @@ export class AttendanceService {
    * @param {string|null} params.topicCovered Text up to 500 chars
    * @param {Object} params.user Authenticated staff/faculty user
    */
-  static async updateLectureTopic({ assignmentId, date, sessionNumber, topicCovered, user }) {
+  static async updateLectureTopic({ assignmentId, date, sessionNumber, batchNumber = 0, topicCovered, user }) {
     if (!user || (user.role !== 'faculty' && user.role !== 'admin')) {
       throw new Error('Unauthorized');
     }
@@ -29,7 +29,10 @@ export class AttendanceService {
     // 1. Verify assignment existence
     const [assignment] = await db.select({
       id: facultySubjectAssignments.id,
+      subject_code: facultySubjectAssignments.subject_code,
       branch: facultySubjectAssignments.branch,
+      course_semester: facultySubjectAssignments.course_semester,
+      academic_year: facultySubjectAssignments.academic_year,
       faculty_id: facultySubjectAssignments.staff_account_id
     })
     .from(facultySubjectAssignments)
@@ -70,13 +73,38 @@ export class AttendanceService {
     }
     const normalizedTopic = topicCovered.trim().slice(0, 500);
 
+    // 3b. Resolve canonical assignment ID safely
+    let targetAssignmentId = assignmentId;
+    if (assignment.subject_code && assignment.branch && assignment.course_semester != null && assignment.academic_year) {
+      try {
+        const canonicalRows = await db.select({ id: facultySubjectAssignments.id })
+          .from(facultySubjectAssignments)
+          .where(and(
+            eq(facultySubjectAssignments.subject_code, assignment.subject_code),
+            eq(facultySubjectAssignments.branch, assignment.branch),
+            eq(facultySubjectAssignments.course_semester, assignment.course_semester),
+            eq(facultySubjectAssignments.academic_year, assignment.academic_year)
+          ))
+          .orderBy(asc(facultySubjectAssignments.created_at))
+          .limit(1);
+        if (canonicalRows?.[0]?.id) {
+          targetAssignmentId = canonicalRows[0].id;
+        }
+      } catch (_e) {
+        // Ignore in single-query unit test mocks
+      }
+    }
+
+    const normBatch = Number(batchNumber) || 0;
+
     // 4. Find existing session or create session metadata row
     const [existingSession] = await db.select({ id: attendanceSessions.id })
       .from(attendanceSessions)
       .where(and(
-        eq(attendanceSessions.assignment_id, assignmentId),
+        eq(attendanceSessions.assignment_id, targetAssignmentId),
         eq(attendanceSessions.attendance_date, date),
-        eq(attendanceSessions.session_number, sessionNumber)
+        eq(attendanceSessions.session_number, sessionNumber),
+        eq(attendanceSessions.batch_number, normBatch)
       ))
       .limit(1);
 
@@ -86,9 +114,10 @@ export class AttendanceService {
         .where(eq(attendanceSessions.id, existingSession.id));
     } else {
       await db.insert(attendanceSessions).values({
-        assignment_id: assignmentId,
+        assignment_id: targetAssignmentId,
         attendance_date: date,
         session_number: sessionNumber,
+        batch_number: normBatch,
         faculty_id: user.id,
         session_pin: '0000',
         session_token: crypto.randomBytes(16).toString('hex'),

@@ -96,24 +96,43 @@ export async function POST(request) {
       return apiError(`You are not eligible for this session (Semester mismatch: expected Semester ${assignment.course_semester}, you are in Semester ${academicSession.semester}).`, 403);
     }
 
-    // Batch Eligibility Guard (for Laboratory Batch sessions)
+    // Batch Eligibility Guard (for Laboratory Batch sessions — fail CLOSED)
     if (session.batch_number && session.batch_number > 0) {
-      const allocation = await db.select({
-        batch_number: labBatchStudents.batch_number
-      })
-      .from(labBatchStudents)
-      .innerJoin(labBatchAllocations, eq(labBatchStudents.allocation_id, labBatchAllocations.id))
-      .where(and(
+      const batchConditions = [
         eq(labBatchStudents.student_id, user.student_id),
         eq(labBatchAllocations.subject_code, assignment.subject_code),
         eq(labBatchAllocations.academic_year, assignment.academic_year),
         eq(labBatchAllocations.branch, assignment.branch),
-        eq(labBatchAllocations.semester, assignment.course_semester)
-      ))
+        eq(labBatchAllocations.semester, assignment.course_semester),
+        eq(labBatchAllocations.status, 'PUBLISHED')
+      ];
+      if (session.allocation_id) {
+        batchConditions.push(eq(labBatchAllocations.id, session.allocation_id));
+      }
+
+      const allocation = await db.select({
+        batch_number: labBatchStudents.batch_number,
+        allocation_id: labBatchAllocations.id
+      })
+      .from(labBatchStudents)
+      .innerJoin(labBatchAllocations, eq(labBatchStudents.allocation_id, labBatchAllocations.id))
+      .where(and(...batchConditions))
       .limit(1);
 
-      if (allocation.length > 0 && allocation[0].batch_number !== session.batch_number) {
-        return apiError(`You are not eligible for this session (Batch mismatch: this session is for Batch ${session.batch_number}, but you belong to Batch ${allocation[0].batch_number}).`, 403);
+      if (allocation.length === 0) {
+        return apiError(
+          `You are not eligible for this Batch ${session.batch_number} session (no published batch allocation found for your roll number).`,
+          403,
+          { code: 'BATCH_NOT_ALLOCATED' }
+        );
+      }
+
+      if (allocation[0].batch_number !== session.batch_number) {
+        return apiError(
+          `You are not eligible for this session (Batch mismatch: this session is for Batch ${session.batch_number}, but you belong to Batch ${allocation[0].batch_number}).`,
+          403,
+          { code: 'BATCH_MISMATCH' }
+        );
       }
     }
 
@@ -336,9 +355,10 @@ export async function POST(request) {
           }
         });
 
-      // Record student attendance status as PRESENT in studentAttendance
+      // Record student attendance status as PRESENT in studentAttendance (linking authoritative session_id)
       await tx.insert(studentAttendance)
         .values({
+          session_id: session.id,
           assignment_id: targetAssignmentId,
           student_id: user.student_id,
           date: session.attendance_date,
@@ -346,7 +366,10 @@ export async function POST(request) {
           status: 'PRESENT'
         })
         .onDuplicateKeyUpdate({
-          set: { status: 'PRESENT' }
+          set: {
+            status: 'PRESENT',
+            session_id: session.id
+          }
         });
 
       const { UnifiedAttendanceRepository } = await import('@/services/attendance/UnifiedAttendanceRepository');

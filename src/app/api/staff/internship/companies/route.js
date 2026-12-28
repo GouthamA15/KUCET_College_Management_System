@@ -12,14 +12,14 @@ const CreateCompanySchema = z.object({
   contact_person: z.string().trim().optional().nullable(),
   contact_email: z.string().trim().email().optional().nullable().or(z.literal('')),
   contact_phone: z.string().trim().optional().nullable(),
-  auto_verify: z.boolean().default(true),
+  auto_verify: z.boolean().default(false),
 });
 
 export async function GET(req) {
   try {
-    const user = await getAuthUser('internship_coordinator');
+    const user = await getAuthUser('internship_coordinator_read');
     if (!user) {
-      return apiError('Forbidden: Access restricted to the designated Internship Coordinator or Administrator', 403);
+      return apiError('Forbidden: Access restricted to the designated Internship Coordinator, Principal (read-only), or Administrator', 403);
     }
 
     const { searchParams } = new URL(req.url);
@@ -85,13 +85,26 @@ export async function POST(req) {
       userAgent,
     });
 
+    if (result.isExisting) {
+      return apiResponse({
+        success: false,
+        error: 'A company with a matching name already exists in the directory',
+        isExisting: true,
+        data: {
+          id: result.company.id,
+          company_name: result.company.company_name,
+          verification_status: result.company.verification_status,
+        },
+      }, 409);
+    }
+
     return apiResponse({
       success: true,
-      message: result.isExisting 
-        ? 'Existing company record retrieved' 
-        : 'Company successfully registered and verified',
+      message: result.company.verification_status === 'VERIFIED'
+        ? 'Company successfully registered and verified'
+        : 'Company registered and queued for verification',
       data: result.company,
-    }, result.isExisting ? 200 : 201);
+    }, 201);
   } catch (err) {
     const status = err.status || 500;
     logger.error({ err: err.message }, '[CREATE_COMPANY_ERROR]');

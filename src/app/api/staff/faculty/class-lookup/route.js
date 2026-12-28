@@ -2,7 +2,8 @@ import { students as studentsTable, studentPersonalDetails } from '@/db/schema';
 import { db } from '@/db';
 import { eq, and, asc, like, or, sql } from 'drizzle-orm';
 import { apiResponse, apiError, getAuthUser } from '@/lib/api-utils';
-import { branchCodes } from '@/lib/rollNumber';
+import { branchCodes, validateRollNo } from '@/lib/rollNumber';
+import { buildBranchRollCondition, buildStudyYearCondition, buildStudyYearExpression } from '@/lib/cohort-sql';
 import logger from '@/lib/logger';
 import { getCollegeAcademicYear } from '@/lib/academic-utils';
 import { decrypt } from '@/lib/encryption';
@@ -96,22 +97,13 @@ export async function GET(request) {
         // Admin: no branch restriction
       } else if (isFirstYearCoord) {
         // Coordinator can search Year 1 across all branches, plus any year in their base branches
-        const year1Condition = sql`CASE 
-          WHEN ${studentsTable.roll_no} LIKE '%T%' THEN 
-            (${currentStartYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 1) - ${studentsTable.academic_offset_years}
-          WHEN ${studentsTable.roll_no} LIKE '%L' THEN 
-            (${currentStartYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 2) - ${studentsTable.academic_offset_years}
-          ELSE 0
-        END = 1`;
+        const year1Condition = sql`(${buildStudyYearExpression(studentsTable, currentStartYear)}) = 1`;
 
         if (baseBranchCodes.length > 0) {
-          const baseBranchConditions = baseBranchCodes.flatMap(bc => [
-            like(studentsTable.roll_no, `%567T${bc}%`),
-            like(studentsTable.roll_no, `%567${bc}%L`)
-          ]);
+          const baseBranchConditions = baseBranchCodes.map(bc => buildBranchRollCondition(studentsTable, bc));
           conditions.push(or(
             year1Condition,
-            or(...baseBranchConditions)
+            ...baseBranchConditions
           ));
         } else {
           conditions.push(year1Condition);
@@ -121,10 +113,7 @@ export async function GET(request) {
         if (baseBranchCodes.length === 0) {
           return apiError('No teaching programs assigned to your profile', 403);
         }
-        const branchConditions = baseBranchCodes.flatMap(bc => [
-          like(studentsTable.roll_no, `%567T${bc}%`),
-          like(studentsTable.roll_no, `%567${bc}%L`)
-        ]);
+        const branchConditions = baseBranchCodes.map(bc => buildBranchRollCondition(studentsTable, bc));
         conditions.push(or(...branchConditions));
       }
 
@@ -143,18 +132,8 @@ export async function GET(request) {
         return apiError('You are not authorized to view students for this program', 403);
       }
 
-      conditions.push(or(
-        like(studentsTable.roll_no, `%567T${branchCode}%`),
-        like(studentsTable.roll_no, `%567${branchCode}%L`)
-      ));
-      
-      conditions.push(sql`CASE 
-        WHEN ${studentsTable.roll_no} LIKE '%T%' THEN 
-          (${currentStartYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 1) - ${studentsTable.academic_offset_years}
-        WHEN ${studentsTable.roll_no} LIKE '%L' THEN 
-          (${currentStartYear} - CAST(CONCAT('20', SUBSTRING(${studentsTable.roll_no}, 1, 2)) AS SIGNED) + 2) - ${studentsTable.academic_offset_years}
-        ELSE 0
-      END = ${yearOfStudy}`);
+      conditions.push(buildBranchRollCondition(studentsTable, branchCode));
+      conditions.push(buildStudyYearCondition(studentsTable, currentStartYear, yearOfStudy));
     }
 
     const certificatesOnly = searchParams.get('certificatesOnly') === 'true';
@@ -218,23 +197,18 @@ export async function GET(request) {
     .limit(isSearchMode ? 50 : 200); // Limit search results
 
     const formattedStudents = students.map(s => {
-      // Reconstruct branch and year for display
-      const match = s.roll_no.match(/^(\d{2})567T?(\d{2})([A-Z0-9]{2})(L?)$/i);
-      let branchName = 'Unknown';
-      if (match) {
-        const [, , bc] = match;
-        branchName = branchCodes[bc] || 'Unknown';
-      }
+      const parsedRoll = validateRollNo(s.roll_no);
+      const branchName = parsedRoll.isValid ? parsedRoll.branch : 'Unknown';
 
       let current_year = 'Unknown';
       let batch_year = 'Unknown';
-      if (match) {
-        const startYear = parseInt('20' + match[1], 10);
+      if (parsedRoll.isValid) {
+        const startYear = parseInt(parsedRoll.entryYear, 10);
         batch_year = startYear.toString();
-        const isLateral = !!match[4];
+        const isLateral = parsedRoll.admissionType === 'Lateral';
         const expectedYear = isLateral 
-           ? (currentStartYear - startYear + 2) - s.academic_offset_years
-           : (currentStartYear - startYear + 1) - s.academic_offset_years;
+           ? (currentStartYear - startYear + 2) - (s.academic_offset_years || 0)
+           : (currentStartYear - startYear + 1) - (s.academic_offset_years || 0);
         current_year = `Year ${Math.max(1, Math.min(4, expectedYear))}`;
       }
 

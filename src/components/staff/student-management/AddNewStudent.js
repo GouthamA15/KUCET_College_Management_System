@@ -9,6 +9,7 @@ import { validateRollNo, getBranchFromRoll, getAdmissionTypeFromRoll, getEntranc
 import { COLLEGE_CONFIG, formatGenderLabel } from '@/lib/college-config';
 import { smoothScrollToTop } from '@/lib/scroll-utils';
 import { formatIndianNumber } from '@/lib/financial-utils';
+import TransparentSignaturePreview from '@/components/ui/TransparentSignaturePreview';
 
 const DatePickerInput = forwardRef(({ value, onClick, ...props }, ref) => (
   <input
@@ -205,7 +206,12 @@ export default function AddNewStudent() {
 
       const res = await fetch('/api/staff/admission/students', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to add student');
+      if (!res.ok) {
+        const detailMsg = Array.isArray(data.issues) && data.issues.length > 0
+          ? data.issues.map(i => i.message).filter(Boolean).join(' ')
+          : null;
+        throw new Error(detailMsg || data.error || 'Failed to add student');
+      }
       toast.success('Student added successfully', { id: toastId });
       setSavedRollLocked(true);
       setShowAddForm(false);
@@ -563,7 +569,18 @@ export default function AddNewStudent() {
               <label className="text-sm font-medium text-gray-700 block mb-1">Signature (Max 1MB)</label>
               <div className="flex items-center gap-4">
                 <input type="file" accept="image/*" onChange={(e) => handleFileChange(e, 'signature')} className="p-1.5 text-xs border border-gray-300 rounded-md w-full bg-white" />
-                {files.signature && <Image onError={(e) => { e.currentTarget.style.display = 'none'; }} src={files.signature} alt="Preview" className="h-10 w-24 object-contain border border-gray-300 rounded-md bg-white p-1" width={96} height={40} unoptimized />}
+                {files.signature && (
+                  <div className="h-12 w-28 border border-gray-300 rounded-md overflow-hidden shrink-0">
+                    <TransparentSignaturePreview
+                      src={files.signature}
+                      alt="Transparent signature preview"
+                      className="h-full w-full object-contain p-1"
+                      width={112}
+                      height={48}
+                      showBadge={false}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>

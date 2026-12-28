@@ -201,7 +201,7 @@ export class InternshipCompanyService {
       };
     }
 
-    const status = autoVerify || createdByUserType === 'ADMIN' || createdByUserType === 'STAFF'
+    const status = autoVerify === true
       ? 'VERIFIED'
       : 'PENDING_VERIFICATION';
 

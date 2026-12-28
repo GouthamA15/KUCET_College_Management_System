@@ -5,6 +5,8 @@ import toast from 'react-hot-toast';
 import { AdmissionModal } from '@/components/ui/edit-modals/AdmissionModal';
 import AdmissionWorkspaceFilter from './AdmissionWorkspaceFilter';
 import RealtimeListener from '@/components/RealtimeListener';
+import AdmissionFormExportToolbar, { downloadIndividualAdmissionForm } from '@/components/staff/admission/AdmissionFormExportToolbar';
+import { Download } from 'lucide-react';
 import { 
     getDefaultAdmissionWorkspace, 
     normalizeAdmissionWorkspace, 
@@ -50,6 +52,10 @@ const AdmissionRequestsPanel = ({ mode = 'DRAFT' }) => {
     // Editing state
     const [isEditing, setIsEditing] = useState(false);
     const [editForm, setEditData] = useState({});
+
+    // Bulk form download selection state (DRAFT mode)
+    const [selectedIds, setSelectedIds] = useState([]);
+    const [downloadingId, setDownloadingId] = useState(null);
 
     // Filter drafts by search term (candidate name, app no, roll no, rank, email) and apply deterministic sorting
     const filteredDrafts = useMemo(() => {
@@ -152,6 +158,7 @@ const AdmissionRequestsPanel = ({ mode = 'DRAFT' }) => {
 
     const handleWorkspaceChange = (newWs) => {
         setWorkspace(newWs);
+        setSelectedIds([]);
         const params = new URLSearchParams(searchParams.toString());
         params.set('tab', 'admissions');
         params.set('exam', newWs.intakeExam);
@@ -329,6 +336,22 @@ const AdmissionRequestsPanel = ({ mode = 'DRAFT' }) => {
     }, [fetchWorkspaceDrafts]);
 
     const isRejectedTab = mode === 'REJECTED';
+    const isDraftMode = mode === 'DRAFT';
+
+    const visibleDraftIds = useMemo(() => filteredDrafts.map(d => d.id), [filteredDrafts]);
+    const allVisibleSelected = visibleDraftIds.length > 0 && visibleDraftIds.every(id => selectedIds.includes(id));
+
+    const toggleSelectAllVisible = () => {
+        if (allVisibleSelected) {
+            setSelectedIds(prev => prev.filter(id => !visibleDraftIds.includes(id)));
+        } else {
+            setSelectedIds(prev => Array.from(new Set([...prev, ...visibleDraftIds])));
+        }
+    };
+
+    const toggleSelectOne = (id) => {
+        setSelectedIds(prev => (prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]));
+    };
 
     return (
         <div className="space-y-6">
@@ -407,6 +430,16 @@ const AdmissionRequestsPanel = ({ mode = 'DRAFT' }) => {
             </div>
 
             <div className="space-y-4">
+                {isDraftMode && (
+                    <AdmissionFormExportToolbar
+                        workflow="draft"
+                        workspace={workspace}
+                        eligibleCount={drafts.length}
+                        selectedIds={selectedIds}
+                        onClearSelection={() => setSelectedIds([])}
+                        disabled={loading}
+                    />
+                )}
                 {loading ? (
                     <div className="flex flex-col items-center justify-center py-20 text-gray-500 bg-slate-50 border border-slate-200 rounded-xl">
                         <div className="animate-spin h-6 w-6 border-2 border-[#0b3578] border-t-transparent rounded-full mb-4"></div>
@@ -442,7 +475,19 @@ const AdmissionRequestsPanel = ({ mode = 'DRAFT' }) => {
                     <div className="bg-slate-50/50 border border-slate-200 rounded-xl overflow-hidden shadow-sm">
                         {/* Desktop Table Header */}
                         <div className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 border-b border-slate-200 bg-white/60 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                            <div className={`col-span-${isRejectedTab ? '4' : '5'}`}>Student Name</div>
+                            <div className={`col-span-${isRejectedTab ? '4' : '5'} flex items-center gap-2.5`}>
+                                {isDraftMode && (
+                                    <input
+                                        type="checkbox"
+                                        checked={allVisibleSelected}
+                                        onChange={toggleSelectAllVisible}
+                                        aria-label="Select all visible draft records"
+                                        title="Select all visible records on screen"
+                                        className="w-4 h-4 rounded border-slate-300 text-[#0b3578] focus:ring-[#0b3578] cursor-pointer"
+                                    />
+                                )}
+                                <span>Student Name</span>
+                            </div>
                             <div className={`col-span-${isRejectedTab ? '2' : '3'}`}>Application No.</div>
                             <div className="col-span-2">Entrance Type</div>
                             {isRejectedTab && <div className="col-span-2">Rejection Reason</div>}
@@ -454,11 +499,22 @@ const AdmissionRequestsPanel = ({ mode = 'DRAFT' }) => {
                             {filteredDrafts.map(draft => (
                                 <div key={draft.id} className="flex flex-col md:grid md:grid-cols-12 gap-3 md:gap-4 px-4 md:px-6 py-4 md:py-3 md:items-center bg-white hover:bg-slate-50/80 transition-colors">
                                     {/* Name & Rank */}
-                                    <div className={`md:col-span-${isRejectedTab ? '4' : '5'} flex flex-col md:block`}>
-                                        <h3 className="font-medium text-slate-900 text-[15px] truncate">{draft.name}</h3>
-                                        <span className="text-[11px] text-gray-400 font-medium">
-                                            Rank: {draft.exam_rank || 'N/A'} • {draft.branch}
-                                        </span>
+                                    <div className={`md:col-span-${isRejectedTab ? '4' : '5'} flex items-center gap-2.5 min-w-0`}>
+                                        {isDraftMode && (
+                                            <input
+                                                type="checkbox"
+                                                checked={selectedIds.includes(draft.id)}
+                                                onChange={() => toggleSelectOne(draft.id)}
+                                                aria-label={`Select ${draft.name}`}
+                                                className="w-4 h-4 shrink-0 rounded border-slate-300 text-[#0b3578] focus:ring-[#0b3578] cursor-pointer"
+                                            />
+                                        )}
+                                        <div className="flex flex-col min-w-0">
+                                            <h3 className="font-medium text-slate-900 text-[15px] truncate">{draft.name}</h3>
+                                            <span className="text-[11px] text-gray-400 font-medium">
+                                                Rank: {draft.exam_rank || 'N/A'} • {draft.branch}
+                                            </span>
+                                        </div>
                                     </div>
                                     
                                     {/* App No & Date */}
@@ -490,6 +546,23 @@ const AdmissionRequestsPanel = ({ mode = 'DRAFT' }) => {
                                     
                                     {/* Action */}
                                     <div className="md:col-span-2 flex justify-end gap-2 mt-2 md:mt-0">
+                                        {isDraftMode && (
+                                            <button
+                                                type="button"
+                                                onClick={() => downloadIndividualAdmissionForm({
+                                                    draftId: draft.id,
+                                                    workflow: 'draft',
+                                                    onStart: (id) => setDownloadingId(id),
+                                                    onDone: () => setDownloadingId(null),
+                                                })}
+                                                disabled={downloadingId === draft.id}
+                                                title="Download Admission Form PDF"
+                                                aria-label={`Download admission form for ${draft.name}`}
+                                                className="inline-flex items-center justify-center px-2.5 py-1.5 bg-white border border-[#0b3578]/30 text-[#0b3578] hover:bg-blue-50 disabled:opacity-50 transition-all rounded-lg shadow-sm cursor-pointer"
+                                            >
+                                                <Download className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
                                         <button 
                                             onClick={() => fetchDetail(draft.id)}
                                             disabled={fetchingDetail}

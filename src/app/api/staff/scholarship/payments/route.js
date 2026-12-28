@@ -54,6 +54,7 @@ export async function POST(req) {
 
     const studentRows = await db.select({ 
       id: studentsTable.id,
+      roll_no: studentsTable.roll_no,
       fee_reimbursement: studentsTable.fee_reimbursement,
       category: studentPersonalDetails.category,
       religion: studentPersonalDetails.religion,

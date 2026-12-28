@@ -11,6 +11,7 @@ export default function LectureTopicModal({
   assignmentId,
   date,
   session,
+  batchNumber = 0,
   initialTopic = '',
   onClose,
   onTopicSaved
@@ -57,6 +58,7 @@ export default function LectureTopicModal({
           assignment_id: assignmentId,
           date,
           session,
+          batch_number: Number(batchNumber) || 0,
           topic_covered: cleanTopic
         }),
       });

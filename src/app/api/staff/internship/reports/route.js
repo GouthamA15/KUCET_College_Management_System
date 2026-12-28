@@ -4,9 +4,9 @@ import logger from '@/lib/logger';
 
 export async function GET(req) {
   try {
-    const user = await getAuthUser('internship_coordinator');
+    const user = await getAuthUser('internship_coordinator_read');
     if (!user) {
-      return apiError('Forbidden: Access restricted to the designated Internship Coordinator or Administrator', 403);
+      return apiError('Forbidden: Access restricted to the designated Internship Coordinator, Principal (read-only), or Administrator', 403);
     }
 
     const { searchParams } = new URL(req.url);

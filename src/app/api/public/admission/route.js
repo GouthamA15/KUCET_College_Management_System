@@ -308,23 +308,58 @@ export async function POST(req) {
         }
     }
 
-    // 4. Upload to Cloudinary / Local Storage
+    // 4. Validate, normalize & upload to Cloudinary / Local Storage
     const { STORAGE_FOLDERS } = await import('@/lib/storage-config');
+    const {
+      validateAndNormalizeStudentMedia,
+      isValidationPersistable,
+      buildValidationErrorPayload,
+      toNormalizedDataUri,
+    } = await import('@/services/media/StudentMediaValidationService');
+
+    let validatedPfp = null;
+    if (pfp) {
+      validatedPfp = await validateAndNormalizeStudentMedia(pfp, {
+        type: 'photo',
+        source: 'public_admission',
+      });
+      if (!isValidationPersistable(validatedPfp)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(validatedPfp, 'Photograph')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    let validatedSignature = null;
+    if (signature) {
+      validatedSignature = await validateAndNormalizeStudentMedia(signature, {
+        type: 'signature',
+        source: 'public_admission',
+      });
+      if (!isValidationPersistable(validatedSignature)) {
+        return new Response(
+          JSON.stringify(buildValidationErrorPayload(validatedSignature, 'Signature')),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
     let pfpUrl = null;
     let signatureUrl = null;
 
-    if (pfp) {
+    if (validatedPfp) {
       try {
-        const res = await storage.upload(pfp, STORAGE_FOLDERS.ADMISSION_DRAFTS_PFP);
+        const res = await storage.upload(toNormalizedDataUri(validatedPfp), STORAGE_FOLDERS.ADMISSION_DRAFTS_PFP);
         pfpUrl = typeof res === 'string' ? res : res?.path;
       } catch (err) {
         logger.error(err, 'Failed to upload profile picture for admission draft');
         return apiError('Failed to upload profile picture.', 500);
       }
     }
-    if (signature) {
+    if (validatedSignature) {
       try {
-        const res = await storage.upload(signature, STORAGE_FOLDERS.ADMISSION_DRAFTS_SIGNATURES);
+        const res = await storage.upload(toNormalizedDataUri(validatedSignature), STORAGE_FOLDERS.ADMISSION_DRAFTS_SIGNATURES);
         signatureUrl = typeof res === 'string' ? res : res?.path;
       } catch (err) {
         logger.error(err, 'Failed to upload signature for admission draft');
