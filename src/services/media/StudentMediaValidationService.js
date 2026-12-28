@@ -790,7 +790,7 @@ function suppressRuledNotebookLines(rgba, width, height, alphaThreshold = 16) {
   if (pinkCols / width >= 0.55 && nonZeroColCounts.length > 0) {
     nonZeroColCounts.sort((a, b) => a - b);
     const medianThickness = nonZeroColCounts[nonZeroColCounts.length >> 1];
-    if (medianThickness <= 14) {
+    if (medianThickness <= 28) {
       // Erase core pink/magenta ruled-line pixels
       for (let i = 0; i < total; i++) {
         if (!pinkMask[i]) continue;
@@ -1123,6 +1123,9 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
       continue;
     }
 
+    // Never classify crisp, high-contrast handwritten ink strokes as L-frames, corner wedges, or horizon bands
+    const isCrispInkWord = c.solidRatio >= 0.72 && c.meanAlpha >= 200 && c.fillRatio < 0.35;
+
     // 1b. Structural notebook spine / page-edge L-frame or long straight shadow bar
     const isLongShadowBar =
       c.touchesEdge &&
@@ -1164,7 +1167,7 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
       const isNonStrokeFrame = c.solidRatio < 0.35 || c.fillRatio > 0.38;
       const isHollowLFrame =
         c.bboxW >= width * 0.45 &&
-        c.bboxH >= height * 0.35 &&
+        c.bboxH >= height * 0.45 &&
         c.fillRatio < 0.15 &&
         hasThinDominantBand;
       if (isHollowLFrame || (c.touchesEdge && isNonStrokeFrame && hasThinDominantBand)) {
@@ -1179,16 +1182,21 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
 
     if (!c.touchesEdge) continue;
 
-    // 1c. Corner triangle / table / cloth wedge (touches two adjacent edges)
+    // 1c. Corner triangle / table / cloth wedge (touches two adjacent edges).
+    // Never drop full-span tightly-cropped crisp handwritten signatures (e.g. "Akshaya", "Rockson"),
+    // while still stripping solid filled corner wedges (fillRatio >= 0.35).
     const touchesCorner =
       (c.touchesTop || c.touchesBottom) && (c.touchesLeft || c.touchesRight);
-    if (touchesCorner && (c.fillRatio >= 0.30 || Math.min(c.bboxW, c.bboxH) >= 14)) {
+    const isRealCornerSignature =
+      c.bboxW >= width * 0.75 && c.fillRatio < 0.30 && c.solidRatio >= 0.80 && c.meanAlpha >= 220;
+    if (
+      touchesCorner &&
+      !isRealCornerSignature &&
+      (c.fillRatio >= 0.30 || Math.min(c.bboxW, c.bboxH) >= 14)
+    ) {
       removeLabels.add(c.label);
       continue;
     }
-
-    // Never classify crisp, high-contrast handwritten ink strokes as horizon/edge shadow bands
-    const isCrispInkWord = c.solidRatio >= 0.70 && c.meanAlpha >= 200 && c.fillRatio < 0.45;
 
     // 1d. Interior or edge-touching full-width/full-height page-edge / background horizon band
     const isHorizonCandidate =
