@@ -286,7 +286,7 @@ export async function PUT(req, context) {
                 corrected_by_role: userRole,
                 timestamp: new Date().toISOString()
               },
-              ip_address: req.headers.get('x-forwarded-for') || '127.0.0.1',
+              ip_address: (req.headers.get('x-forwarded-for')?.split(',')[0] || req.headers.get('x-real-ip') || '127.0.0.1').trim().slice(0, 45),
               user_agent: req.headers.get('user-agent') || 'KUCET Staff Console'
             });
           }
