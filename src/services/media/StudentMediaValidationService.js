@@ -1161,12 +1161,13 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
         if (curC > bestColBand) bestColBand = curC;
       }
       const hasThinDominantBand = bestRowBand > c.area * 0.55 || bestColBand > c.area * 0.55;
+      const isNonStrokeFrame = c.solidRatio < 0.35 || c.fillRatio > 0.38;
       const isHollowLFrame =
         c.bboxW >= width * 0.45 &&
         c.bboxH >= height * 0.35 &&
         c.fillRatio < 0.15 &&
         hasThinDominantBand;
-      if (isHollowLFrame || (c.touchesEdge && hasThinDominantBand)) {
+      if (isHollowLFrame || (c.touchesEdge && isNonStrokeFrame && hasThinDominantBand)) {
         isStructuralLFrame = true;
       }
     }
@@ -1186,10 +1187,14 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
       continue;
     }
 
+    // Never classify crisp, high-contrast handwritten ink strokes as horizon/edge shadow bands
+    const isCrispInkWord = c.solidRatio >= 0.70 && c.meanAlpha >= 200 && c.fillRatio < 0.45;
+
     // 1d. Interior or edge-touching full-width/full-height page-edge / background horizon band
     const isHorizonCandidate =
-      (c.touchesLeft && c.touchesRight) ||
-      (c.bboxW >= width * 0.65 && (c.touchesLeft || c.touchesRight));
+      !isCrispInkWord &&
+      ((c.touchesLeft && c.touchesRight) ||
+        (c.bboxW >= width * 0.65 && (c.touchesLeft || c.touchesRight)));
     if (isHorizonCandidate) {
       let thickBand = c.fillRatio >= 0.25;
       if (!thickBand) {
@@ -1213,8 +1218,9 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
     }
 
     const isVertHorizonCandidate =
-      (c.touchesTop && c.touchesBottom) ||
-      (c.bboxH >= height * 0.65 && (c.touchesTop || c.touchesBottom));
+      !isCrispInkWord &&
+      ((c.touchesTop && c.touchesBottom) ||
+        (c.bboxH >= height * 0.65 && (c.touchesTop || c.touchesBottom)));
     if (isVertHorizonCandidate) {
       let thickBand = c.fillRatio >= 0.25;
       if (!thickBand) {
@@ -1242,24 +1248,28 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
     const isSpanningHorizontalBand =
       c.touchesLeft &&
       c.touchesRight &&
-      (c.cy < height * 0.30 || c.cy > height * 0.70);
+      (c.cy < height * 0.30 || c.cy > height * 0.70) &&
+      (c.fillRatio >= 0.45 || c.solidRatio < 0.40 || aspect >= 6);
 
     // 3. Spanning vertical table / edge band (connects top->bottom edge near left or right)
     const isSpanningVerticalBand =
       c.touchesTop &&
       c.touchesBottom &&
-      (c.cx < width * 0.30 || c.cx > width * 0.70);
+      (c.cx < width * 0.30 || c.cx > width * 0.70) &&
+      (c.fillRatio >= 0.45 || c.solidRatio < 0.40 || aspect <= 1 / 6);
 
     // 4. Partial edge band along top/bottom or left/right
     const isHorizontalEdgeBand =
       (c.touchesTop || c.touchesBottom) &&
       c.bboxW > width * 0.35 &&
-      (c.cy < height * 0.25 || c.cy > height * 0.75);
+      (c.cy < height * 0.25 || c.cy > height * 0.75) &&
+      (c.fillRatio >= 0.45 || c.solidRatio < 0.35 || aspect >= 6);
 
     const isVerticalEdgeBand =
       (c.touchesLeft || c.touchesRight) &&
       c.bboxH > height * 0.35 &&
-      (c.cx < width * 0.25 || c.cx > width * 0.75);
+      (c.cx < width * 0.25 || c.cx > width * 0.75) &&
+      (c.fillRatio >= 0.45 || c.solidRatio < 0.35 || aspect <= 1 / 6);
 
     const isSolidBorderBlock =
       (c.fillRatio > 0.42 && Math.min(c.bboxW, c.bboxH) >= 14) ||
@@ -1267,6 +1277,7 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
 
     const isEdgeFragment =
       c.area < total * 0.015 &&
+      (c.solidRatio < 0.50 || c.maxAlpha < 190) &&
       ((c.touchesTop && c.maxY < height * 0.14) ||
         (c.touchesBottom && c.minY > height * 0.86) ||
         (c.touchesLeft && c.maxX < width * 0.14) ||
@@ -1286,9 +1297,12 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
 
   // Strip hollow/patterned border-touching background objects (e.g. cloth print at top edge)
   // whenever clean substantial handwriting ink exists in the interior.
+  // Never drop crisp dark handwriting strokes (e.g. edge-touching initials "G.", "K.", "B.", "O.").
   const preRemaining = components.filter((c) => !removeLabels.has(c.label));
   for (const c of preRemaining) {
     if (!c.touchesEdge) continue;
+    const isCrispStroke = c.solidRatio >= 0.45 && c.fillRatio < 0.35 && c.meanAlpha >= 140;
+    if (isCrispStroke) continue;
     const sameEdge = (other) =>
       (c.touchesTop && other.touchesTop) ||
       (c.touchesBottom && other.touchesBottom) ||
@@ -1306,10 +1320,10 @@ function removeSignatureBorderClutter(rgba, width, height, alphaThreshold = 16) 
       if (d < minGap) minGap = d;
     }
 
-    const isSeparated = minGap >= 12;
-    const isWarmBgColor = c.avgR - c.avgB >= 22;
-    const isLargeBorderShape = c.bboxW >= width * 0.20 && c.bboxH >= height * 0.12;
-    if (isSeparated || isWarmBgColor || isLargeBorderShape) {
+    const isLowContrastBlob = c.fillRatio > 0.42 || c.solidRatio < 0.25;
+    const isWarmBgColor = c.avgR - c.avgB >= 28 && c.maxAlpha < 210;
+    const isSeparatedNonStroke = minGap >= 16 && c.solidRatio < 0.35;
+    if (isLowContrastBlob || isWarmBgColor || isSeparatedNonStroke) {
       removeLabels.add(c.label);
     }
   }
@@ -2054,12 +2068,14 @@ async function processSignatureToTransparentPng(rgbBuffer, width, height) {
   let autoCropped = false;
   let finalPipeline = sharp(rgba, { raw: { width: curW, height: curH, channels: 4 } });
 
+  let encoded;
   if (bounds) {
     const sigW = bounds.w;
     const sigH = bounds.h;
     const padX = Math.max(20, Math.round(sigH * 0.18));
     const padY = Math.max(20, Math.round(sigH * 0.18));
-    finalPipeline = finalPipeline
+    // Materialize extract+extend BEFORE resizing so libvips does not run resize before extend
+    const padded = await finalPipeline
       .extract({
         left: bounds.minX,
         top: bounds.minY,
@@ -2072,18 +2088,29 @@ async function processSignatureToTransparentPng(rgbBuffer, width, height) {
         left: padX,
         right: padX,
         background: { r: 0, g: 0, b: 0, alpha: 0 },
-      });
+      })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
     autoCropped = true;
+    encoded = await sharp(padded.data, {
+      raw: { width: padded.info.width, height: padded.info.height, channels: padded.info.channels },
+    })
+      .resize(OUTPUT_MAX_DIMENSION, OUTPUT_MAX_DIMENSION, {
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .png({ compressionLevel: 9, adaptiveFiltering: true })
+      .toBuffer({ resolveWithObject: true });
+  } else {
+    encoded = await finalPipeline
+      .resize(OUTPUT_MAX_DIMENSION, OUTPUT_MAX_DIMENSION, {
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .png({ compressionLevel: 9, adaptiveFiltering: true })
+      .toBuffer({ resolveWithObject: true });
   }
-
-  finalPipeline = finalPipeline.resize(OUTPUT_MAX_DIMENSION, OUTPUT_MAX_DIMENSION, {
-    fit: 'inside',
-    withoutEnlargement: true,
-  });
-
-  const encoded = await finalPipeline
-    .png({ compressionLevel: 9, adaptiveFiltering: true })
-    .toBuffer({ resolveWithObject: true });
 
   return {
     data: encoded.data,
@@ -2267,8 +2294,11 @@ export async function validateAndNormalizeStudentMedia(input, options = {}) {
         extracted.autoDeskewed ||
         extracted.autoCropped;
 
-      // Re-validate cleaned signature if auto-correction ran and raw input wasn't blank/faint/unrecoverable
-      if (sigAutoCorrected && !hasFatalRawError && !isUnrecoverablyDark) {
+      // Re-validate cleaned signature if auto-correction ran and raw input wasn't unrecoverably dark.
+      // This allows dim/gray paper captures (raw bgLuminance ~150-185, low raw contrastDelta)
+      // whose extracted transparent PNG is crisp & high-contrast to pass as AUTO_CORRECT.
+      const isRawBlank = rawQualityAnalysis.issues.some((i) => i.code === MEDIA_ISSUE_CODES.SIGNATURE_BLANK);
+      if (sigAutoCorrected && !isUnrecoverablyDark && !isRawBlank) {
         const cleanedPng = await sharp(normalizedBuffer)
           .flatten({ background: { r: 255, g: 255, b: 255 } })
           .png({ compressionLevel: 3 })
@@ -2377,8 +2407,19 @@ export async function validateAndNormalizeStudentMedia(input, options = {}) {
     wasAutoCorrected = true;
   }
 
-  const hasError = issues.some((i) => i.severity === 'error');
-  const hasWarning = issues.some((i) => i.severity === 'warning');
+  // Deduplicate issues by code, keeping the highest severity entry per code
+  const sevRank = { security: 3, error: 2, warning: 1, info: 0 };
+  const issueByCode = new Map();
+  for (const iss of issues) {
+    const prev = issueByCode.get(iss.code);
+    if (!prev || (sevRank[iss.severity] ?? 0) > (sevRank[prev.severity] ?? 0)) {
+      issueByCode.set(iss.code, iss);
+    }
+  }
+  const dedupedIssues = Array.from(issueByCode.values());
+
+  const hasError = dedupedIssues.some((i) => i.severity === 'error');
+  const hasWarning = dedupedIssues.some((i) => i.severity === 'warning');
 
   let status = MEDIA_STATUS.ACCEPT;
   if (hasError) {
@@ -2394,7 +2435,7 @@ export async function validateAndNormalizeStudentMedia(input, options = {}) {
       type,
       source,
       status,
-      issueCodes: issues.map((i) => i.code),
+      issueCodes: dedupedIssues.map((i) => i.code),
       wasAutoCorrected,
       width: outputInfo.width,
       height: outputInfo.height,
@@ -2408,7 +2449,7 @@ export async function validateAndNormalizeStudentMedia(input, options = {}) {
   return {
     status,
     isSecurityFailure: false,
-    issues,
+    issues: dedupedIssues,
     normalizedBuffer,
     mimeType: outputMimeType,
     extension: outputExtension,
